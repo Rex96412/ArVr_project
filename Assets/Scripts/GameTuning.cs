@@ -10,6 +10,7 @@ namespace PixelSurvival
         public const int NormalPlatformPoints = 5, SpecialPlatformPoints = 10, FakePlatformPoints = 10;
         public const int BossSpellScore = 50, BossSummonScore = 250, MiniBossInterval = 400;
         public const int DoroScore = 700, MiniBossDefeatPoints = 200, BeamDodgePoints = 10;
+        public const int CrateBeamInterruptPoints = 20;
         public const int MinPursuitAttacks = 2, MaxPursuitAttacks = 5;
         public const float BossFirstVisitSeconds = 12f, BossCastHitStop = .32f;
         public const int BossMinSpells = 2, BossMaxSpells = 3;
@@ -38,7 +39,8 @@ namespace PixelSurvival
         public const float EnemyEntry = .62f, EnemyRetreat = .45f;
         public const float FirstEvent = 36f, EventDuration = 9f, EventCooldownStart = 15f, EventCooldownEnd = 7.5f;
         public const float ChargeStart = 1.50f, ChargeEnd = .96f, BeamDuration = .40f;
-        public const float ThrowSpeed = 560f, ThrowLift = 195f, CrateGravity = 1120f;
+        public const float BeamRecovery = 2f;
+        public const float CrateAimSeconds = .6f, CrateGravity = 1120f;
         public const float CrateRespawnDelay = 3f;
     }
 

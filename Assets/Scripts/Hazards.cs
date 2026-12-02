@@ -43,7 +43,7 @@ namespace PixelSurvival
         }
     }
 
-    public enum BeamPhase { Enter, Charge, Fire, Retreat }
+    public enum BeamPhase { Enter, Charge, Fire, Recovery, Retreat }
 
     public sealed class BeamEnemy
     {
@@ -101,9 +101,16 @@ namespace PixelSurvival
                 case BeamPhase.Fire:
                     if (enemy.Timer <= 0)
                     {
+                        enemy.Phase = BeamPhase.Recovery;
+                        enemy.Timer = GameTuning.BeamRecovery;
+                        if (!enemy.PlayerTouchedBeam) onDodge?.Invoke();
+                    }
+                    break;
+                case BeamPhase.Recovery:
+                    if (enemy.Timer <= 0)
+                    {
                         enemy.Phase = BeamPhase.Retreat;
                         enemy.Timer = GameTuning.EnemyRetreat;
-                        if (!enemy.PlayerTouchedBeam) onDodge?.Invoke();
                     }
                     break;
                 case BeamPhase.Retreat:
@@ -161,6 +168,36 @@ namespace PixelSurvival
         float next = GameTuning.CrateRespawnDelay;
         long lastSpawnBatch = -1;
 
+        static ThrownCrate Launch(Player player, Vector2 aim)
+        {
+            int facing = aim.x < player.X ? -1 : 1;
+            Vector2 origin = HandPosition(player, facing);
+            float time = GameTuning.CrateAimSeconds;
+            Vector2 velocity = (aim - origin) / time;
+            // Gravity is applied before movement each fixed step.
+            velocity.y -= GameTuning.CrateGravity * (time + GameTuning.Step) * .5f;
+            return new ThrownCrate {
+                Position = origin, Velocity = velocity, TiltDirection = facing, CanInterrupt = true
+            };
+        }
+
+        public Vector2? Preview(Player player, Vector2 aim, List<Platform> platforms, EnemyManager enemies,
+            List<Vector2> dots)
+        {
+            dots.Clear();
+            var box = Launch(player, aim);
+            for (int step = 1; step <= 240; step++)
+            {
+                if (MoveCrate(box, GameTuning.Step, platforms, enemies, null, null, null, out var landing, preview: true))
+                {
+                    dots.Add(box.Position);
+                    return landing;
+                }
+                if (step % 5 == 0) dots.Add(box.Position);
+            }
+            return null;
+        }
+
         public void Tick(float dt, float time, RunInput input, Player player, PlatformManager platforms,
             EnemyManager enemies, Action<SoundCue> sound, Action<Vector2, int> impact, Action<int> score,
             PenguinEnemyManager penguins = null)
@@ -201,22 +238,17 @@ namespace PixelSurvival
 
             if (input.Throw && player.HasCrate)
             {
-                int face = input.AimX < player.X ? -1 : 1;
-                player.Facing = face;
+                var box = Launch(player, input.Aim);
+                player.Facing = (int)box.TiltDirection;
                 player.HasCrate = false;
                 player.PickupClock = 0;
-                Projectiles.Add(new ThrownCrate {
-                    Position = HandPosition(player, face),
-                    Velocity = new Vector2(face * GameTuning.ThrowSpeed, -GameTuning.ThrowLift),
-                    TiltDirection = face,
-                    CanInterrupt = true
-                });
+                Projectiles.Add(box);
                 sound(SoundCue.Throw);
             }
 
             for (int i = Projectiles.Count - 1; i >= 0; i--)
             {
-                if (!MoveCrate(Projectiles[i], dt, platforms.Active, enemies, sound, impact, score, penguins)) continue;
+                if (!MoveCrate(Projectiles[i], dt, platforms.Active, enemies, sound, impact, score, out _, penguins)) continue;
                 if (Pickup == null) next = time + GameTuning.CrateRespawnDelay;
                 Projectiles.RemoveAt(i);
             }
@@ -225,13 +257,19 @@ namespace PixelSurvival
         }
 
         bool MoveCrate(ThrownCrate box, float dt, List<Platform> platforms, EnemyManager enemies,
-            Action<SoundCue> sound, Action<Vector2, int> impact, Action<int> score, PenguinEnemyManager penguins)
+            Action<SoundCue> sound, Action<Vector2, int> impact, Action<int> score, out Vector2? landing,
+            PenguinEnemyManager penguins = null, bool preview = false)
         {
+            landing = null;
             Vector2 from = box.Position;
             box.Velocity.y = Mathf.Min(850, box.Velocity.y + GameTuning.CrateGravity * dt);
             Vector2 to = from + box.Velocity * dt;
-            float boundary = GameTuning.Wall + CrateRadius;
-            to.x = ClampCrateX(to.x);
+            float wallX = ClampCrateX(box.Velocity.x < 0 ? 0 : GameTuning.ArenaSize);
+            bool hitsWall = (box.Velocity.x < 0 && to.x <= wallX) ||
+                (box.Velocity.x > 0 && to.x >= wallX);
+            float wallHit = hitsWall
+                ? Mathf.InverseLerp(from.x, to.x, wallX)
+                : float.PositiveInfinity;
             float tilt = MaxCrateTilt * box.TiltDirection * (1 - Mathf.Clamp01(box.Velocity.y / 155));
             box.Angle = Mathf.MoveTowards(box.Angle, tilt, 112 * dt);
 
@@ -244,7 +282,7 @@ namespace PixelSurvival
             bool hitsPenguin = penguinHit < enemyHit;
             enemyHit = Mathf.Min(enemyHit, penguinHit);
             Platform target = null;
-            float first = enemyHit;
+            float first = Mathf.Min(enemyHit, wallHit);
             Vector2 radius = new Vector2(0, CrateRadius);
             foreach (var platform in platforms)
             {
@@ -255,14 +293,17 @@ namespace PixelSurvival
                 target = platform;
             }
 
-            foreach (var platform in platforms)
+            if (!preview)
             {
-                if (platform.Gone || platform.Kind != PlatformKind.Fake) continue;
-                float contact = Collision.SegmentHit(from, to, platform.Bounds, CrateRadius);
-                if (float.IsPositiveInfinity(contact) || contact > first || !platform.BreakFake()) continue;
-                score(GameTuning.FakePlatformPoints);
-                impact(Vector2.Lerp(from, to, contact), 3);
-                sound(SoundCue.Impact);
+                foreach (var platform in platforms)
+                {
+                    if (platform.Gone || platform.Kind != PlatformKind.Fake) continue;
+                    float contact = Collision.SegmentHit(from, to, platform.Bounds, CrateRadius);
+                    if (float.IsPositiveInfinity(contact) || contact > first || !platform.BreakFake()) continue;
+                    score(GameTuning.FakePlatformPoints);
+                    impact(Vector2.Lerp(from, to, contact), 3);
+                    sound(SoundCue.Impact);
+                }
             }
 
             if (target != null)
@@ -272,45 +313,55 @@ namespace PixelSurvival
                 // Carry the contact point through the rest of this tick as the platform moves.
                 float x = ClampCrateX(point.x + (target.X - center));
                 box.Position = new Vector2(x, target.Y - CrateRadius);
-                impact(new Vector2(Mathf.Clamp(x, target.Left, target.Right), target.Y), 0);
-                sound(SoundCue.Impact);
+                var contact = new Vector2(Mathf.Clamp(x, target.Left, target.Right), target.Y);
+                impact?.Invoke(contact, 0);
+                sound?.Invoke(SoundCue.Impact);
                 if (target.Kind == PlatformKind.Bounce)
                 {
+                    if (preview)
+                    {
+                        landing = contact;
+                        return true;
+                    }
                     box.Velocity.y = -415;
                     box.Angle = 0;
                     box.TiltDirection *= .55f;
                     return false;
                 }
+                landing = contact;
+                if (preview) return true;
                 target.Trigger();
                 Pickup = new CratePickup { Support = target, Offset = box.Position.x - target.X };
                 return true;
             }
 
-            if (!float.IsPositiveInfinity(enemyHit))
+            if (enemyHit < wallHit)
             {
                 box.Position = Vector2.Lerp(from, to, enemyHit);
+                if (preview) return true;
                 box.Velocity.x *= -.24f;
                 box.Velocity.y = Mathf.Min(box.Velocity.y, -90);
                 box.TiltDirection *= -.38f;
                 box.CanInterrupt = false;
                 if (hitsPenguin) penguin.KnockDown();
-                else enemies.Interrupt();
+                else
+                {
+                    enemies.Interrupt();
+                    score(GameTuning.CrateBeamInterruptPoints);
+                }
                 impact(box.Position, 2);
                 sound(SoundCue.Impact);
                 return false;
             }
 
-            box.Position = to;
-            if ((to.x <= boundary && box.Velocity.x < 0) || (to.x >= GameTuning.ArenaSize - boundary && box.Velocity.x > 0))
+            if (!float.IsPositiveInfinity(wallHit))
             {
-                if (Mathf.Abs(box.Velocity.x) > 60)
-                {
-                    impact(box.Position, 0);
-                    sound(SoundCue.Impact);
-                }
-                box.Velocity.x *= -.36f;
-                box.TiltDirection *= -.44f;
+                box.Position = new Vector2(wallX, Mathf.Lerp(from.y, to.y, wallHit));
+                impact?.Invoke(box.Position, 3);
+                sound?.Invoke(SoundCue.Impact);
+                return true;
             }
+            box.Position = to;
             return to.y - CrateRadius > GameTuning.ArenaSize;
         }
         static float ClampCrateX(float x) => Mathf.Clamp(x, GameTuning.Wall + CrateRadius,

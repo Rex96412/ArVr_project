@@ -7,7 +7,7 @@ namespace PixelSurvival
     {
         public int Move;
         public bool Jump, Drop, Interact, Throw;
-        public float AimX;
+        public Vector2 Aim;
     }
 
     public sealed class Player
