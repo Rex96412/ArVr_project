@@ -513,7 +513,7 @@ public static class GameplayChecks
                 Check(platform.Kind is PlatformKind.Normal or PlatformKind.Relay, "Only regular platforms spawn before the first spell.");
             world.Tick(Step, default);
             Check(world.Score == GameTuning.BossSpellScore && world.Boss.Stage == BossStage.PlatformSpell,
-                "The first UFO starts at exactly 75 from platform landings.");
+                "The first UFO starts at exactly 50 from platform landings.");
 
             int visits = 0, freezeSteps = 0, observedSpells = 0;
             float beganAt = world.Time;
@@ -552,7 +552,7 @@ public static class GameplayChecks
         EarnFixtureScore(world, GameTuning.BossSummonScore);
         world.Tick(Step, default);
         Check(world.Score == GameTuning.BossSummonScore && world.Boss.Stage == BossStage.Summoning,
-            "The UFO returns at 300 points to summon the cow.");
+            "The UFO returns at 250 points to summon the cow.");
         float secondTime = world.Time;
         for (int i = 0; i < 120 * (GameTuning.BossVisitSeconds + 1) && world.Boss.Stage == BossStage.Summoning; i++)
         {
@@ -928,11 +928,12 @@ public static class GameplayChecks
         Check(world.Boss.Stage == BossStage.BetweenVisits && world.Score == GameTuning.BossSpellScore,
             "The initial flying saucer carries no mini-boss bonus.");
 
-        for (int wave = 0; wave < 4; wave++)
+        int[] thresholds = { 250, 700, 1100, 1500 };
+        for (int wave = 0; wave < thresholds.Length; wave++)
         {
             bool isDoro = wave % 2 == 1;
-            int threshold = GameTuning.BossSummonScore + GameTuning.MiniBossInterval * wave;
-            Check(world.Boss.NextMiniBossScore == threshold, "Every mini-boss uses the next fixed 400-point threshold.");
+            int threshold = thresholds[wave];
+            Check(world.Boss.NextMiniBossScore == threshold, "Cow first appears at 250, Doro at 700, then every 400 points.");
             if (world.Score < threshold) EarnFixtureScore(world, threshold);
             TickProtected();
             Check(world.Boss.Stage == (isDoro ? BossStage.DoroPursuit : BossStage.Summoning),
