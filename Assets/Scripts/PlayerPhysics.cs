@@ -13,6 +13,16 @@ namespace PixelSurvival
     public sealed class Player
     {
         public const float HalfWidth = 14, Height = 35;
+        // Semi-implicit integration matches Tick's gravity-before-position update at the fixed simulation step.
+        public static float MaximumJumpRise
+        {
+            get
+            {
+                int steps = Mathf.FloorToInt(GameTuning.JumpSpeed / (GameTuning.Gravity * GameTuning.Step));
+                return steps * GameTuning.Step * GameTuning.JumpSpeed - GameTuning.Gravity *
+                    GameTuning.Step * GameTuning.Step * steps * (steps + 1) * .5f;
+            }
+        }
         public float X, Feet, Vx, Vy, Invulnerability, JumpBuffer, Coyote, AnimationClock, PickupClock;
         public int Facing = 1, Health = GameTuning.MaxHealth;
         public bool HasCrate, Jumped, Landed, Bounced;
@@ -112,10 +122,10 @@ namespace PixelSurvival
             Jumped = true;
         }
 
-        public bool Damage()
+        public bool Damage(int amount = 1)
         {
             if (Invulnerability > 0 || Health == 0) return false;
-            Health--;
+            Health = Mathf.Max(0, Health - Mathf.Max(1, amount));
             Invulnerability = GameTuning.Invulnerability;
             return true;
         }

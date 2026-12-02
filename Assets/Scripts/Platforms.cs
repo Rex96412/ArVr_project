@@ -5,10 +5,13 @@ using UnityEngine;
 namespace PixelSurvival
 {
     public enum PlatformKind { Relay, Normal, Spikes, Swift, Shrink, Grow, Crumble, Bounce, Fake }
+    public enum PlatformOrigin { Random, PlayerNearby }
 
     public sealed class Platform
     {
         public PlatformKind Kind;
+        public PlatformOrigin Origin;
+        public Vector2 SpawnReference;
         public float X, Y, Width, BaseWidth, PreviousX, PreviousWidth, Speed, Age, Life;
         float kindStart;
         public int SpellTint { get; private set; }
@@ -16,6 +19,15 @@ namespace PixelSurvival
         public float Destination, Collapse = -1;
         public int Direction;
         public bool Anchored, Gone;
+        public bool Entering { get; private set; }
+        public void BeginEntry(int direction, float speed)
+        {
+            Direction = direction;
+            Speed = speed;
+            X = PreviousX = direction > 0 ? -Width / 2 : GameTuning.ArenaSize + Width / 2;
+            Life += Mathf.Abs(Destination - X) / Speed;
+            Entering = true;
+        }
         public float Left => X - Width / 2f;
         public float Right => X + Width / 2f;
         public Rect Bounds => new Rect(Left, Y, Width, 14);
@@ -45,7 +57,7 @@ namespace PixelSurvival
             PreviousX = X;
             PreviousWidth = Width;
             Age += dt;
-            if (Anchored && Kind == PlatformKind.Relay)
+            if (Anchored && (Kind == PlatformKind.Relay || Origin == PlatformOrigin.PlayerNearby))
                 X = Mathf.MoveTowards(X, Destination, Speed * dt);
             else
                 X += Direction * Speed * dt;
@@ -55,6 +67,15 @@ namespace PixelSurvival
                 Width = BaseWidth - Mathf.Max(0, kindAge - 1.5f) * 17f;
             if (Kind == PlatformKind.Grow)
                 Width = Mathf.Min(BaseWidth + 52, BaseWidth + Mathf.Max(0, kindAge - .8f) * 19);
+            if (Origin == PlatformOrigin.PlayerNearby)
+            {
+                Width = Mathf.Min(Width, GameTuning.FrameRight - GameTuning.FrameLeft - 8);
+                Destination = Mathf.Clamp(Destination, GameTuning.FrameLeft + 4 + Width / 2,
+                    GameTuning.FrameRight - 4 - Width / 2);
+                if (Entering && Mathf.Abs(X - Destination) < .001f) Entering = false;
+                if (!Entering) X = Mathf.Clamp(X, GameTuning.FrameLeft + 4 + Width / 2,
+                    GameTuning.FrameRight - 4 - Width / 2);
+            }
             if (Collapse >= 0) Collapse -= dt;
 
             Gone |= Age >= Life || Width < 23 || (Collapse < 0 && Crumbling);
@@ -88,9 +109,12 @@ namespace PixelSurvival
         static readonly int[] DriftingHeights = { 276, 326, 606 };
         readonly System.Random random;
         float nextRelay, nextExtra;
+        float nextRandomNormal = 3.5f;
+        bool preferNearby = true;
         float lastX = 330;
         int direction = -1, nextRelayHeight = 3;
         public Platform NewRelay { get; private set; }
+        public Platform NewNearby { get; private set; }
         public Platform Starter { get; private set; }
         public bool SpecialsUnlocked { get; private set; }
         public void UnlockSpecials() => SpecialsUnlocked = true;
@@ -117,9 +141,21 @@ namespace PixelSurvival
             return p;
         }
 
-        public void Tick(float dt, float time, Difficulty difficulty, EventKind rule, Action<Platform> onGone)
+        // Manual testing intentionally bypasses procedural spacing and population limits.
+        public Platform AddTestPlatform(Vector2 pointer)
+        {
+            const float width = 120;
+            float x = Mathf.Clamp(pointer.x, GameTuning.FrameLeft + width / 2 + 4,
+                GameTuning.FrameRight - width / 2 - 4);
+            float y = Mathf.Clamp(pointer.y, GameTuning.FrameTop + 4, GameTuning.FrameBottom - 18);
+            return Parked(x, y, width, float.PositiveInfinity, PlatformKind.Normal);
+        }
+
+        public void Tick(float dt, float time, Difficulty difficulty, EventKind rule, Action<Platform> onGone,
+            Player player = null)
         {
             NewRelay = null;
+            NewNearby = null;
             int liveRelays = 0;
             for (int i = Active.Count - 1; i >= 0; i--)
             {
@@ -134,37 +170,113 @@ namespace PixelSurvival
             }
 
             float relayHeight = RelayHeights[nextRelayHeight];
-            if (time >= nextRelay && liveRelays < GameTuning.MaxRelayPlatforms && HeightIsClear(relayHeight))
+            if (time >= nextRelay && liveRelays < GameTuning.MaxRelayPlatforms &&
+                Active.Count < GameTuning.MaxLivePlatforms && HeightIsClear(relayHeight))
             {
                 direction = -direction;
-                float target = Mathf.Clamp(lastX + direction * Range(54, 113) + Range(-3, 3), 180, 540);
+                float width = Range(111, 145);
+                float target = SpreadX(Mathf.Max(GameTuning.FrameLeft + width / 2 + 4, lastX - GameTuning.MaxRelayHorizontalGap),
+                    Mathf.Min(GameTuning.FrameRight - width / 2 - 4, lastX + GameTuning.MaxRelayHorizontalGap));
                 nextRelayHeight = (nextRelayHeight + 1) % RelayHeights.Length;
                 lastX = target;
-                float width = Range(111, 145);
                 NewRelay = Parked(target, relayHeight, width, GameTuning.RelayLifetime);
                 NewRelay.Direction = direction;
-                NewRelay.Speed = difficulty.DriftSpeed + 90;
+                NewRelay.Speed = difficulty.DriftSpeed + 150;
                 NewRelay.X = NewRelay.PreviousX = direction > 0 ? -width / 2 : 720 + width / 2;
                 nextRelay = time + difficulty.RelayInterval;
             }
 
             if (time >= nextExtra)
             {
-                if (Active.Count < GameTuning.MaxLivePlatforms) SpawnExtra(difficulty, SpecialsUnlocked ? rule : EventKind.None);
+                if (Active.Count < GameTuning.MaxLivePlatforms)
+                {
+                    bool nearby = preferNearby && player != null && SpawnNearby(player, difficulty);
+                    if (!nearby) SpawnExtra(difficulty, SpecialsUnlocked ? rule : EventKind.None);
+                    preferNearby = !preferNearby;
+                }
                 float boost = rule == EventKind.Overdrive ? .81f : 1f;
                 nextExtra = time + difficulty.ExtraInterval * boost * Range(.84f, 1.15f);
             }
+            // Additional ordinary drifters have their own clock, leaving nearby attempts at their current cadence.
+            if (time >= nextRandomNormal)
+            {
+                bool spawned = Active.Count < GameTuning.MaxLivePlatforms && SpawnExtra(difficulty, EventKind.None, true);
+                nextRandomNormal = time + (spawned
+                    ? Mathf.Lerp(GameTuning.RandomNormalIntervalStart, GameTuning.RandomNormalIntervalEnd, difficulty.Pace)
+                    : .4f);
+            }
         }
 
-        void SpawnExtra(Difficulty difficulty, EventKind rule)
+        float SpreadX(float min, float max)
+        {
+            float best = (min + max) * .5f, bestSpace = -1;
+            for (int i = 0; i < 18; i++)
+            {
+                float candidate = i == 0 ? min : i == 1 ? max : Range(min, max);
+                float space = GameTuning.ArenaSize;
+                foreach (Platform p in Active)
+                {
+                    if (p.Gone) continue;
+                    float x = p.Anchored && (p.Kind == PlatformKind.Relay || p.Origin == PlatformOrigin.PlayerNearby)
+                        ? p.Destination : p.X;
+                    if (x < GameTuning.FrameLeft || x > GameTuning.FrameRight) continue;
+                    space = Mathf.Min(space, Mathf.Abs(candidate - x));
+                }
+                if (space <= bestSpace) continue;
+                best = candidate;
+                bestSpace = space;
+            }
+            return best;
+        }
+
+        bool SpawnNearby(Player player, Difficulty difficulty)
+        {
+            int count = 0;
+            foreach (Platform p in Active)
+                if (!p.Gone && p.Origin == PlatformOrigin.PlayerNearby) count++;
+            if (count >= GameTuning.MaxNearbyPlatforms) return false;
+            float maxRise = Player.MaximumJumpRise - GameTuning.NearbyJumpMargin;
+            float minY = Mathf.Max(GameTuning.HudBottom + Player.Height + 4, player.Feet - maxRise);
+            float maxY = Mathf.Min(GameTuning.VoidTop - 20, player.Feet - GameTuning.PlatformMinVerticalGap);
+            if (minY > maxY) return false;
+            float width = Range(80, 112);
+            // The complete platform, not just its center, stays inside both the screen and the nearby range.
+            float minX = Mathf.Max(GameTuning.FrameLeft + 4 + width / 2,
+                player.X - GameTuning.NearbyHorizontalRange + width / 2);
+            float maxX = Mathf.Min(GameTuning.FrameRight - 4 - width / 2,
+                player.X + GameTuning.NearbyHorizontalRange - width / 2);
+            if (minX > maxX) return false;
+            for (int i = 0; i < 34; i++)
+            {
+                float y = i == 0 ? maxY : i == 1 ? minY : Range(minY, maxY);
+                if (!HeightIsClear(y)) continue;
+                // Keep extreme high/side placements within a normal standing jump's landing envelope.
+                float rise = player.Feet - y;
+                float flight = (GameTuning.JumpSpeed + Mathf.Sqrt(Mathf.Max(0,
+                    GameTuning.JumpSpeed * GameTuning.JumpSpeed - 2 * GameTuning.Gravity * rise))) / GameTuning.Gravity;
+                float reach = Mathf.Max(0, GameTuning.RunSpeed * flight -
+                    GameTuning.RunSpeed * GameTuning.RunSpeed / (2 * GameTuning.AirAcceleration) + width / 2 + Player.HalfWidth - 12);
+                float left = Mathf.Max(minX, player.X - reach), right = Mathf.Min(maxX, player.X + reach);
+                if (left > right) continue;
+                NewNearby = Parked(SpreadX(left, right), y, width, GameTuning.NearbyLifetime, PlatformKind.Normal);
+                NewNearby.Origin = PlatformOrigin.PlayerNearby;
+                NewNearby.SpawnReference = new Vector2(player.X, player.Feet);
+                NewNearby.BeginEntry(NewNearby.Destination < GameTuning.ArenaSize / 2 ? 1 : -1,
+                    difficulty.DriftSpeed + 150);
+                return true;
+            }
+            return false;
+        }
+
+        bool SpawnExtra(Difficulty difficulty, EventKind rule, bool normalOnly = false)
         {
             float height = OpenDriftHeight();
-            if (height < 0) return;
+            if (height < 0) return false;
 
             int dir = random.Next(2) == 0 ? 1 : -1;
             int roll = random.Next(100);
             PlatformKind kind = PlatformKind.Normal;
-            if (SpecialsUnlocked && roll < 53 + 22 * difficulty.Pace)
+            if (!normalOnly && SpecialsUnlocked && roll < 53 + 22 * difficulty.Pace)
             {
                 kind = Specials[random.Next(Specials.Length)];
             }
@@ -181,6 +293,7 @@ namespace PixelSurvival
                 X = x, PreviousX = x, Y = height, Width = width, PreviousWidth = width, BaseWidth = width,
                 Kind = kind, Direction = dir, Speed = speed, Life = 13f
             });
+            return true;
         }
 
         float OpenDriftHeight()

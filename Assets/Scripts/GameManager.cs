@@ -40,6 +40,7 @@ namespace PixelSurvival
 
         void OnDestroy()
         {
+            arena?.Dispose();
             draw?.Dispose();
             audioEngine?.Dispose();
         }
@@ -105,6 +106,8 @@ namespace PixelSurvival
             }
             if (State != ScreenState.Playing) return;
 
+            if (Input.GetKeyDown(KeyCode.V)) World.AddTestScore();
+
             bool left = Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow);
             bool right = Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow);
             pending.Move = (right ? 1 : 0) - (left ? 1 : 0);
@@ -157,6 +160,12 @@ namespace PixelSurvival
                     draw.Text($"TICK 120 HZ  |  PLATFORMS {World.Platforms.Active.Count}  |  PACE {World.Difficulty.Pace:0.00}",
                         new Rect(34, 83, 480, 22), 11, Mint);
                 Vector2 pointer = Event.current.mousePosition;
+                if (Event.current.type == EventType.MouseDown && Event.current.button == 2 &&
+                    PenguinEnemyManager.SpawnBounds.Contains(pointer))
+                {
+                    World.AddTestPlatform(pointer);
+                    Event.current.Use();
+                }
                 if (draw.Click(new Rect(23, 78, 674, 611)) && !World.Boss.FreezesWorld)
                 {
                     pending.Throw = true;

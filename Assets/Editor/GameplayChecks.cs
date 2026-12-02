@@ -393,7 +393,7 @@ public static class GameplayChecks
                 if (relay == null) continue;
                 Check(relay.Direction != direction, "Relays enter from alternating arena sides.");
                 Vector2 current = new Vector2(relay.Destination, relay.Y);
-                Check(Mathf.Abs(previous.x - current.x) <= 116.1f && Mathf.Abs(previous.y - current.y) <= 90.1f,
+                Check(Mathf.Abs(previous.x - current.x) <= GameTuning.MaxRelayHorizontalGap + .1f && Mathf.Abs(previous.y - current.y) <= 90.1f,
                     "Relay destinations stay inside the jump envelope.");
                 Check(relay.Life - Mathf.Abs(relay.Destination - relay.X) / relay.Speed > 5.5f,
                     "Relays stay usable after moving in.");
@@ -420,7 +420,7 @@ public static class GameplayChecks
     static void FurthestRelayJump()
     {
         var start = Surface(285, 556);
-        var high = Surface(401, 466);
+        var high = Surface(285 + GameTuning.MaxRelayHorizontalGap, 466);
         var surfaces = new List<Platform> { start, high };
         var player = new Player(start);
         for (int step = 0; step < 120 && player.Ground != high; step++)

@@ -6,10 +6,12 @@ namespace PixelSurvival
     public sealed class ArenaView
     {
         readonly PixelDraw draw;
+        readonly PenguinPoses penguinPoses;
         public BossView Boss { get; }
         public ArenaView(PixelDraw draw)
         {
             this.draw = draw;
+            penguinPoses = new PenguinPoses(Resources.Load<Texture2D>("PenguinAtlas"));
             Boss = new BossView(draw);
         }
 
@@ -17,6 +19,7 @@ namespace PixelSurvival
         {
             if (!draw.Painting) return;
             GUI.DrawTexture(new Rect(0, 0, 720, 720), draw.Landscape);
+            if (world != null) PenguinBodies(world, debug);
             Walls();
             if (world != null)
             {
@@ -44,6 +47,7 @@ namespace PixelSurvival
                     }
                 }
                 Enemy(world.Enemies.Active, debug);
+                PenguinBullets(world, debug);
                 Boss.Draw(world.Boss, debug);
                 if (world.Boss.PlayerLaughing)
                 {
@@ -72,10 +76,10 @@ namespace PixelSurvival
 
         void Walls()
         {
-            draw.Fill(0, 0, 23, 720, Hex(0x181021));
-            draw.Fill(697, 0, 23, 720, Hex(0x181021));
-            draw.Fill(21, 0, 2, 711, Hex(0x583855));
-            draw.Fill(697, 0, 2, 711, Hex(0x583855));
+            draw.Fill(0, 0, GameTuning.FrameLeft, 720, Hex(0x181021));
+            draw.Fill(GameTuning.FrameRight, 0, 720 - GameTuning.FrameRight, 720, Hex(0x181021));
+            draw.Fill(GameTuning.FrameLeft - 2, 0, 2, 711, Hex(0x583855));
+            draw.Fill(GameTuning.FrameRight, 0, 2, 711, Hex(0x583855));
             for (int y = 94; y <= 655; y += 32)
             {
                 int shift = y / 32 % 2 * 6;
@@ -165,7 +169,8 @@ namespace PixelSurvival
             if (debug)
             {
                 draw.Outline(new Rect(left, p.Y, w, 14), Pale);
-                draw.Text($"{p.Kind} {p.Direction * p.Speed:0}", new Rect(left, y - 17, 160, 15), 11, Pale);
+                string origin = p.Origin == PlatformOrigin.PlayerNearby ? " NEAR" : "";
+                draw.Text($"{p.Kind}{origin} {p.Direction * p.Speed:0}", new Rect(left, y - 17, 180, 15), 11, Pale);
             }
         }
 
@@ -219,6 +224,55 @@ namespace PixelSurvival
                 draw.Dragon(col, row, new Rect(x - 31, foot - 59, 62, 62), p.Facing < 0);
             }
             if (debug) draw.Outline(p.Bounds, Gold, 2);
+        }
+
+        public void Dispose() => penguinPoses.Dispose();
+
+        void PenguinBodies(RunWorld world, bool debug)
+        {
+            Rect clip = PenguinEnemyManager.SpawnBounds;
+            // Crop in unrotated arena coordinates. Poses are already quarter-turned in memory.
+            GUI.BeginGroup(new Rect(0, clip.y, GameTuning.ArenaSize, clip.height));
+            foreach (PenguinShooter enemy in world.Penguins.Active)
+            {
+                if (enemy.Phase == PenguinShooterPhase.Retired) continue;
+                ScreenEdge edge = enemy.Edge;
+                if (enemy.Phase == PenguinShooterPhase.Falling)
+                    edge = (ScreenEdge)(((int)edge + (int)(enemy.FallTime * 8)) % 4);
+                Vector2 mouth = enemy.Position - new Vector2(0, clip.y);
+                Rect pose = PenguinPoseGeometry.PoseRect(mouth, edge);
+                Texture2D texture = penguinPoses.Get(edge, enemy.AnimationFrame);
+                if (texture != null) GUI.DrawTexture(pose, texture);
+                if (debug)
+                {
+                    draw.Outline(pose, Mint);
+                    draw.Fill(mouth.x - 2, mouth.y - 2, 4, 4, Gold);
+                }
+                if (!enemy.Aiming) continue;
+                Vector2 warning = mouth + enemy.Inward * 32;
+                draw.Fill(warning.x - 19, warning.y + 7, 38, 4, Ink);
+                draw.Fill(warning.x - 18, warning.y + 8, 36 * enemy.WarningProgress, 2, Danger);
+                draw.Text("!", new Rect(warning.x - 10, warning.y - 12, 20, 18),
+                    15, Danger, true, true, TextAnchor.MiddleCenter);
+            }
+            GUI.EndGroup();
+        }
+
+        void PenguinBullets(RunWorld world, bool debug)
+        {
+            foreach (PenguinShooter enemy in world.Penguins.Active)
+            {
+                PenguinBullet bullet = enemy.Bullet;
+                if (bullet == null || !bullet.Active) continue;
+                Vector2 at = bullet.Position;
+                float radius = bullet.Radius;
+                Vector2 trail = at - bullet.Velocity.normalized * (radius + 6);
+                draw.Fill(Mathf.Round(trail.x) - 2, Mathf.Round(trail.y) - 2, 4, 4, Fade(Danger, .55f));
+                var body = new Rect(Mathf.Round(at.x) - radius, Mathf.Round(at.y) - radius, radius * 2, radius * 2);
+                draw.Fill(body, Danger);
+                draw.Fill(body.x + 2, body.y + 2, Mathf.Max(1, body.width - 4), Mathf.Max(1, body.height - 4), Gold);
+                if (debug) draw.Outline(body, Pale);
+            }
         }
 
         void Enemy(BeamEnemy enemy, bool debug)
