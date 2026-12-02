@@ -1,0 +1,612 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using PixelSurvival;
+#if UNITY_EDITOR
+using UnityEditor;
+#endif
+
+public static class GameplayChecks
+{
+    const float Step = GameTuning.Step;
+    static void Silent(SoundCue cue) { }
+    static void Ignore(Platform p) { }
+    static void IgnoreImpact(Vector2 point, int effect) { }
+
+#if UNITY_EDITOR
+    [MenuItem("Pixel Survival/Run gameplay checks")]
+#endif
+    public static void Run()
+    {
+        OneWayLanding();
+        ReachFirstRelay();
+        JumpForgivenessAndCarry();
+        SpecialPlatforms();
+        DamageVoidAndReset();
+        BeamTiming();
+        CrateInteractions();
+        CratePersistsAndFalls();
+        SpawnerAndDifficulty();
+        BossScoreAndFreeze();
+        CowWarningAndFall();
+        CowClosesGapAndLocksAim();
+        PursuerLandsOrFalls();
+        BossSnapAndRetaliation();
+        BossLaughHasThreeBeats();
+        DoroMilestoneAndLaserGrace();
+#if UNITY_EDITOR
+        Debug.Log("Pixel Survival: sixteen gameplay check groups passed.");
+#else
+        Console.WriteLine("Pixel Survival: sixteen gameplay check groups passed.");
+#endif
+    }
+
+    static void OneWayLanding()
+    {
+        var start = Surface(250, 550);
+        var high = Surface(250, 470);
+        var p = new Player(start);
+        var platforms = new List<Platform> { start, high };
+        p.Tick(Step, new RunInput { Jump = true }, platforms);
+        Check(p.Vy < 0 && p.Ground == null, "Jump leaves standing surface.");
+        float peak = p.Feet;
+        for (int i = 0; i < 110; i++)
+        {
+            p.Tick(Step, default, platforms);
+            peak = Mathf.Min(peak, p.Feet);
+        }
+        Check(peak < high.Y - 30 && p.Ground == high && p.Feet == high.Y,
+            "Jump passes upward through platform and lands precisely on descent.");
+        for (int i = 0; i < 25; i++) p.Tick(Step, new RunInput { Move = 1 }, platforms);
+        Check(p.X > 275 && p.Vx > 230, "Movement accelerates to running speed.");
+    }
+
+    static void ReachFirstRelay()
+    {
+        var world = new RunWorld(42, Silent);
+        Platform target = world.Platforms.Active[1];
+        for (int i = 0; i < 145; i++)
+        {
+            int move = world.Player.X < target.X - 20 ? 1 : 0;
+            world.Tick(Step, new RunInput { Move = move, Jump = i == 15 });
+            if (world.Player.Ground == target) break;
+        }
+        Check(world.Player.Ground == target && world.Score >= 10, "A start-to-relay jump lands and scores during a full run tick.");
+    }
+
+    static void JumpForgivenessAndCarry()
+    {
+        var surface = Surface(250, 500);
+        var platforms = new List<Platform> { surface };
+        var p = new Player(surface);
+        surface.Direction = 1;
+        surface.Speed = 140;
+        surface.Tick(Step);
+        p.Tick(Step, default, platforms);
+        Check(Mathf.Abs(p.X - surface.X) < .01f, "A standing player inherits platform movement.");
+        p.X = surface.Right + Player.HalfWidth + 5;
+        p.Tick(Step, default, platforms);
+        p.Tick(Step, new RunInput { Jump = true }, platforms);
+        Check(p.Jumped && p.Vy < 0, "Coyote jump works after walking off.");
+        p = new Player(surface) { Ground = null, Feet = 475, Vy = 275, Coyote = 0 };
+        p.Tick(Step, new RunInput { Jump = true }, platforms);
+        for (int i = 0; i < 16; i++) p.Tick(Step, default, platforms);
+        Check(p.Ground == null && p.Vy < 0, "Buffered jump fires on landing.");
+    }
+
+    static void SpecialPlatforms()
+    {
+        var bounce = Surface(250, 450);
+        bounce.Kind = PlatformKind.Bounce;
+        var fake = Surface(250, 430);
+        fake.Kind = PlatformKind.Fake;
+        var p = new Player(bounce) { Ground = null, Feet = 415, Vy = 840, Coyote = 0 };
+        var platforms = new List<Platform> { bounce, fake };
+        for (int i = 0; i < 7; i++) p.Tick(Step, default, platforms);
+        Check(fake.Gone && p.Vy < -650 && p.Ground == null, "Fake collapses and bounce launches on contact.");
+        var crumble = Surface(250, 460);
+        crumble.Kind = PlatformKind.Crumble;
+        crumble.Trigger();
+        crumble.Tick(.72f);
+        Check(crumble.Gone, "Crumbling platform expires on countdown.");
+        var shrink = Surface(250, 460);
+        shrink.Kind = PlatformKind.Shrink;
+        shrink.Tick(2);
+        Check(shrink.Width < shrink.BaseWidth && !shrink.Gone, "Shrink visibly narrows.");
+        shrink.Tick(6);
+        Check(shrink.Gone, "Shrink removes itself once too narrow.");
+        var grow = Surface(250, 460);
+        grow.Kind = PlatformKind.Grow;
+        grow.Tick(8);
+        Check(grow.Width == grow.BaseWidth + 52, "Growth respects the width limit.");
+    }
+
+    static void DamageVoidAndReset()
+    {
+        var world = new RunWorld(42, Silent);
+        world.Platforms.Starter.Kind = PlatformKind.Spikes;
+        world.Tick(Step, default);
+        Check(world.Player.Health == 2, "Spike contact consumes health.");
+        for (int i = 0; i < 75; i++) world.Tick(Step, default);
+        Check(world.Player.Health == 2, "Invulnerability suppresses immediate repeated hits.");
+        for (int i = 0; i < 290; i++) world.Tick(Step, default);
+        Check(world.Player.Health == 0 && world.End == EndReason.NoHealth, "Zero health ends the run.");
+        var restart = new RunWorld(42, Silent);
+        Check(restart.End == EndReason.None && restart.Time == 0 && restart.Score == 0 && restart.Player.Health == 3
+            && !restart.Player.HasCrate && restart.Enemies.Active == null, "A restart has clean state.");
+        restart.Player.X = 50;
+        restart.Player.Feet = 659;
+        restart.Player.Ground = null;
+        for (int i = 0; i < 45; i++) restart.Tick(Step, default);
+        Check(restart.End == EndReason.Void && restart.Player.Health == 3, "The void ends a run with health remaining.");
+    }
+
+    static void BeamTiming()
+    {
+        var manager = new EnemyManager(new System.Random(99));
+        var p = new Player(Surface(360, 495));
+        int hits = 0;
+        Action damage = () => hits++;
+        float time = GameTuning.FirstEnemy;
+        manager.Tick(Step, time, new Difficulty(time), p, damage, Silent);
+        bool warned = false, fired = false;
+        for (int i = 0; i < 390; i++)
+        {
+            time += Step;
+            manager.Tick(Step, time, new Difficulty(time), p, damage, Silent);
+            if (manager.Active?.Phase == BeamPhase.Charge)
+            {
+                warned = true;
+                Check(hits == 0, "Charging line has no damage.");
+            }
+            if (manager.Active?.Phase == BeamPhase.Fire)
+            {
+                Check(warned, "The beam always warns before firing.");
+                fired = true;
+            }
+        }
+        Check(fired && hits > 0 && manager.Active == null, "Beam damages on its drawn band and leaves.");
+    }
+
+    static void CrateInteractions()
+    {
+        var platforms = new PlatformManager(new System.Random(50));
+        var enemy = new EnemyManager(new System.Random(80));
+        var player = new Player(platforms.Starter);
+        var items = new ItemSystem();
+        int points = 0;
+        Action<int> score = x => points += x;
+        items.Tick(Step, 3.1f, new RunInput { Interact = true }, player, platforms, enemy, Silent, IgnoreImpact, score);
+        Check(player.HasCrate && items.Pickup == null, "E picks up a nearby crate.");
+        var decoy = Surface(player.X + 95, player.Feet - 53);
+        decoy.Width = 30;
+        decoy.Kind = PlatformKind.Fake;
+        platforms.Active.Add(decoy);
+        items.Tick(Step, 3.2f, new RunInput { Throw = true, AimX = 720 }, player, platforms, enemy, Silent, IgnoreImpact, score);
+        Check(!player.HasCrate && items.Projectiles.Count == 1, "Mouse aim throws a held crate.");
+        for (int i = 0; i < 46; i++)
+            items.Tick(Step, 3.2f + i * Step, default, player, platforms, enemy, Silent, IgnoreImpact, score);
+        Check(decoy.Gone && points == 40 && items.Projectiles.Count == 1,
+            "A thrown crate reveals a fake and stays physical while in flight.");
+        Check(float.IsPositiveInfinity(PixelSurvival.Collision.SegmentHit(new Vector2(1, 4), new Vector2(10, 4), new Rect(3, 8, 2, 1), 0)),
+            "Swept projectile rejects a missed target.");
+    }
+
+    static void CratePersistsAndFalls()
+    {
+        var manager = new PlatformManager(new System.Random(20));
+        manager.Active.Clear();
+        var upper = Surface(474, 520);
+        upper.Speed = 45;
+        upper.Direction = 1;
+        var lower = Surface(508, 597);
+        manager.Active.Add(upper);
+        manager.Active.Add(lower);
+        var player = new Player(Surface(240, 520)) { HasCrate = true };
+        var enemies = new EnemyManager(new System.Random(20));
+        var items = new ItemSystem();
+        float time = 1;
+        void Tick(RunInput input)
+        {
+            upper.Tick(Step);
+            items.Tick(Step, time, input, player, manager, enemies, Silent, IgnoreImpact, _ => { });
+            time += Step;
+        }
+
+        Tick(new RunInput { Throw = true, AimX = 690 });
+        for (int i = 0; i < 175 && items.Pickup == null; i++) Tick(default);
+        Check(items.Pickup?.Support == upper && items.Projectiles.Count == 0 &&
+            Mathf.Abs(items.Pickup.Position.y + ItemSystem.CrateRadius - upper.Y) < .01f,
+            "A thrown box lands on a moving platform and remains a physical pickup at the surface.");
+        float oldX = items.Pickup.Position.x;
+        for (int i = 0; i < 20; i++) Tick(default);
+        Check(items.Pickup.Position.x > oldX + 5, "A resting box moves with its platform.");
+        lower.X = lower.PreviousX = items.Pickup.Position.x;
+        upper.Gone = true;
+        Tick(default);
+        Check(items.Pickup == null && items.Projectiles.Count == 1, "A box falls when its platform disappears.");
+        for (int i = 0; i < 120 && items.Pickup == null; i++) Tick(default);
+        Check(items.Pickup?.Support == lower && items.Projectiles.Count == 0, "The same box lands again on the platform below.");
+        var restedBox = items.Pickup;
+        for (int i = 0; i < 120 * 4; i++) Tick(default);
+        Check(items.Pickup == restedBox && items.Projectiles.Count == 0, "A resting box persists beyond the old respawn timer.");
+        player.X = items.Pickup.Position.x;
+        player.Feet = lower.Y;
+        Tick(new RunInput { Interact = true });
+        Check(player.HasCrate && items.Pickup == null, "The box can be picked up again after landing.");
+    }
+
+    static void SpawnerAndDifficulty()
+    {
+        int mostPlatforms = 0;
+        foreach (int seed in new[] { 18, 79, 1101, 4 })
+        {
+            var platforms = new PlatformManager(new System.Random(seed));
+            var events = new EventManager(new System.Random(seed));
+            platforms.UnlockSpecials();
+            var previous = new Vector2(330, 498);
+            var kinds = new HashSet<PlatformKind>();
+            var rules = new HashSet<EventKind>();
+            int direction = 0, relays = 0;
+            float previousSpawn = 0;
+            for (int tick = 1; tick <= 120 * 600; tick++)
+            {
+                float time = tick * Step;
+                var d = new Difficulty(time);
+                events.Tick(Step, time, d);
+                platforms.Tick(Step, time, d, events.Active, Ignore);
+                rules.Add(events.Active);
+                for (int i = 0; i < platforms.Active.Count; i++)
+                {
+                    var live = platforms.Active[i];
+                    kinds.Add(live.Kind);
+                    for (int j = 0; j < i; j++)
+                        if (Mathf.Abs(live.Y - platforms.Active[j].Y) < GameTuning.PlatformMinVerticalGap)
+                            throw new InvalidOperationException($"Two active platforms share a height band at {time:0.00}s (seed {seed}).");
+                }
+                mostPlatforms = Math.Max(mostPlatforms, platforms.Active.Count);
+                var relay = platforms.NewRelay;
+                if (relay == null) continue;
+                Check(relay.Direction != direction, "Relays enter from alternating arena sides.");
+                Vector2 current = new Vector2(relay.Destination, relay.Y);
+                Check(Mathf.Abs(previous.x - current.x) <= 116.1f && Mathf.Abs(previous.y - current.y) <= 90.1f,
+                    "Relay destinations stay inside the jump envelope.");
+                Check(relay.Life - Mathf.Abs(relay.Destination - relay.X) / relay.Speed > 5.5f,
+                    "Relays stay usable after moving in.");
+                if (relays > 0)
+                    Check(time - previousSpawn <= GameTuning.RelayIntervalStart + .04f, "Relay timing leaves a continuous path.");
+                previousSpawn = time;
+                direction = relay.Direction;
+                previous = current;
+                relays++;
+            }
+            Check(relays > 240 && kinds.Count == 9 && rules.Count == 5, "Long runs exercise every platform and event.");
+        }
+        Check(mostPlatforms <= GameTuning.MaxLivePlatforms, $"Spawner caps live platforms; max {mostPlatforms}.");
+#if UNITY_EDITOR
+        Debug.Log($"Pixel Survival platform stress test: {mostPlatforms} active platforms at peak, 45 px height spacing held across all seeds.");
+#else
+        Console.WriteLine($"Platform stress test peak: {mostPlatforms} platforms.");
+#endif
+        FurthestRelayJump();
+        Check(new Difficulty(150).Pace > new Difficulty(45).Pace && new Difficulty(45).Pace > new Difficulty(0).Pace,
+            "Pace increases smoothly over time.");
+    }
+
+    static void FurthestRelayJump()
+    {
+        var start = Surface(285, 556);
+        var high = Surface(401, 466);
+        var surfaces = new List<Platform> { start, high };
+        var player = new Player(start);
+        for (int step = 0; step < 120 && player.Ground != high; step++)
+            player.Tick(Step, new RunInput {
+                Move = player.X < high.X - 15 ? 1 : 0, Jump = step == 0
+            }, surfaces);
+        Check(player.Ground == high, "A standing player can reach the largest horizontal and upward relay gap in one jump.");
+    }
+
+    static void BossScoreAndFreeze()
+    {
+        var world = new RunWorld(18, Silent);
+        // Hold a neutral support while the regular score timer crosses both thresholds.
+        var footing = Surface(345, 570);
+        footing.Kind = PlatformKind.Normal;
+        world.Player.X = footing.X;
+        world.Player.Feet = footing.Y;
+        world.Player.Ground = footing;
+        for (int i = 0; i < 120 * 20 && !world.Boss.FreezesWorld; i++)
+        {
+            Check(!world.Platforms.SpecialsUnlocked, "Special platforms are initially locked.");
+            foreach (var p in world.Platforms.Active)
+                Check(p.Kind is PlatformKind.Normal or PlatformKind.Relay, "Only regular platforms spawn before the boss spell.");
+            world.Tick(Step, default);
+        }
+        Check(world.Score == GameTuning.BossSpellScore && world.Boss.FreezesWorld, "The first UFO starts at exactly 200 by survival score.");
+        Check(world.Boss.Marked.Count >= 2, "The spell highlights multiple ordinary platforms.");
+        var marked = new List<Platform>(world.Boss.Marked);
+        float time = world.Time, age = footing.Age;
+        for (int i = 0; i < 120 * (GameTuning.BossVisitSeconds + 1) && world.Boss.FreezesWorld; i++)
+        {
+            world.Tick(Step, new RunInput { Jump = true, Move = 1 });
+            Check(world.Time == time && world.Score == GameTuning.BossSpellScore && world.Player.X == footing.X
+                && world.Player.Ground == footing && footing.Age == age, "The first cinematic freezes gameplay state and discards movement.");
+        }
+        Check(world.Boss.Stage == BossStage.BetweenVisits && world.Platforms.SpecialsUnlocked && footing.Kind == PlatformKind.Normal,
+            "The UFO leaves, unlocks specials and preserves the player's platform.");
+        foreach (var p in marked)
+            Check(p.Kind is PlatformKind.Bounce or PlatformKind.Grow or PlatformKind.Crumble, "Every marked platform transforms.");
+        for (int i = 0; i < 120 * 21 && world.Boss.Stage == BossStage.BetweenVisits; i++) world.Tick(Step, default);
+        Check(world.Score == GameTuning.BossSummonScore && world.Boss.Stage == BossStage.Summoning,
+            "The UFO returns on crossing 400 points.");
+        float secondTime = world.Time;
+        for (int i = 0; i < 120 * (GameTuning.BossVisitSeconds + 1) && world.Boss.Stage == BossStage.Summoning; i++)
+        {
+            world.Tick(Step, default);
+            Check(world.Enemies.Active == null, "The beam stays out of the UFO encounter.");
+        }
+        Check(world.Time > secondTime && world.Boss.Stage == BossStage.Pursuit && world.Boss.Cow.Visible,
+            "The second encounter summons the cow while the game keeps running.");
+        var restart = new RunWorld(18, Silent);
+        Check(restart.Boss.Stage == BossStage.Waiting && !restart.Platforms.SpecialsUnlocked && !restart.Boss.Cow.Visible,
+            "A fresh round resets both visits and the platform unlock.");
+    }
+
+    static void CowWarningAndFall()
+    {
+        for (int limit = GameTuning.MinPursuitAttacks; limit <= GameTuning.MaxPursuitAttacks; limit++)
+        {
+            var left = Surface(237, 463);
+            var right = Surface(424, 507);
+            var platforms = new List<Platform> { left, right };
+            var player = new Player(right);
+            int hits = 0, warnings = 0;
+            var cow = new PlatformPursuit(Silent, IgnoreImpact, () => hits++);
+            cow.Summon(player, platforms, limit);
+            bool sawFall = false, sawDefeat = false, finished = false;
+            PursuitMotion previous = cow.Motion;
+            for (int i = 0; i < 120 * 27 && !finished; i++)
+            {
+                sawFall |= cow.Motion == PursuitMotion.Falling;
+                sawDefeat |= cow.Motion == PursuitMotion.Defeat && cow.Feet.y > GameTuning.VoidTop;
+                if (cow.Motion == PursuitMotion.Warning && previous != PursuitMotion.Warning) warnings++;
+                previous = cow.Motion;
+                int before = hits;
+                if (cow.Motion is PursuitMotion.Attacking or PursuitMotion.Warning)
+                {
+                    player.X = cow.Feet.x;
+                    player.Feet = cow.Feet.y;
+                    player.Ground = null;
+                }
+                finished = cow.Tick(Step, player, platforms);
+                if (previous == PursuitMotion.Warning) Check(hits == before, "The attack warning has no collision damage.");
+            }
+            Check(warnings == limit && cow.Attacks == limit && hits == limit, "Each warned attack can hit once, and respects its attack budget.");
+            Check(sawFall && sawDefeat && finished && !cow.Visible,
+                "The cow misjumps into the void, plays defeat and leaves after the attack budget.");
+        }
+    }
+
+    static void CowClosesGapAndLocksAim()
+    {
+        var left = Surface(185, 495);
+        var center = Surface(376, 448);
+        var right = Surface(610, 496);
+        var withinReach = Surface(530, 485);
+        var platforms = new List<Platform> { left, center, right, withinReach };
+        var player = new Player(center);
+        var cow = new PlatformPursuit(Silent, IgnoreImpact, () => { });
+        cow.Summon(player, platforms, 3);
+        float startX = cow.Feet.x;
+        player.Ground = right;
+        player.X = right.X;
+        player.Feet = right.Y;
+        for (int i = 0; i < 150 && cow.Motion != PursuitMotion.Following; i++) cow.Tick(Step, player, platforms);
+        Check(cow.Motion == PursuitMotion.Following && cow.Marker.x - startX >= 100,
+            "A far-away player forces a horizontal pursuit jump toward a reachable platform.");
+        for (int i = 0; i < 160 && cow.Motion != PursuitMotion.Warning; i++) cow.Tick(Step, player, platforms);
+        Check(cow.Motion == PursuitMotion.Warning && cow.Feet.x - startX >= 100,
+            "The cow closes distance and starts attacking without repeat hops on its original spot.");
+        Vector2 firstMark = cow.Marker;
+        player.Ground = withinReach;
+        player.X = withinReach.X - 20;
+        player.Feet = withinReach.Y;
+        player.Vx = -100;
+        for (int i = 0; i < 42 && !cow.WarningLocked; i++) cow.Tick(Step, player, platforms);
+        Vector2 redMark = cow.Marker;
+        Check(cow.WarningLocked && Vector2.Distance(firstMark, redMark) >= 29,
+            "Moving during the early warning changes the predicted pounce location.");
+        player.Ground = right;
+        player.X = right.X;
+        player.Feet = right.Y;
+        player.Vx = 150;
+        for (int i = 0; i < 30; i++) cow.Tick(Step, player, platforms);
+        Check(cow.Motion == PursuitMotion.Warning && Vector2.Distance(redMark, cow.Marker) < 1,
+            "The final red marker locks long enough for the player to dodge.");
+    }
+
+    static void PursuerLandsOrFalls()
+    {
+        var high = Surface(315, 450);
+        var low = Surface(400, 580);
+        low.Width = low.PreviousWidth = 440;
+        var surfaces = new List<Platform> { high, low };
+        var player = new Player(high);
+        var cow = new PlatformPursuit(Silent, IgnoreImpact, () => { });
+        cow.Summon(player, new List<Platform> { high }, 4);
+        for (int i = 0; i < 220 && cow.Motion != PursuitMotion.Attacking; i++) cow.Tick(Step, player, surfaces);
+        Check(cow.Motion == PursuitMotion.Attacking && cow.Ground == null, "The pursuer releases its support on takeoff.");
+        high.Gone = true;
+        bool fell = false;
+        float previousY = cow.Feet.y;
+        for (int i = 0; i < 150 && cow.Ground == null; i++)
+        {
+            cow.Tick(Step, player, surfaces);
+            if (cow.Motion == PursuitMotion.Falling && cow.Feet.y > previousY) fell = true;
+            previousY = cow.Feet.y;
+            if (cow.Motion == PursuitMotion.Ready)
+                Check(cow.Ground == low, "The pursuer only recovers after real contact with the lower platform.");
+        }
+        Check(fell && cow.Ground == low && cow.Feet.y == low.Y,
+            "An expired target leads to continuous falling and a real landing, without hovering.");
+
+        low.Gone = true;
+        bool finished = false;
+        for (int i = 0; i < 240 && !finished; i++) finished = cow.Tick(Step, player, surfaces);
+        Check(finished && !cow.Visible, "The pursuer cannot stand midair after its final support disappears.");
+    }
+
+    static void BossSnapAndRetaliation()
+    {
+        var cues = new List<SoundCue>();
+        var world = new RunWorld(42, cues.Add);
+        var footing = Surface(349, 554);
+        world.Player.Ground = footing;
+        world.Player.X = footing.X;
+        world.Player.Feet = footing.Y;
+        bool defeatFinished = false, robotWarned = false, playerLaughFinished = false;
+        int snapCount = 0, poundCount = 0, laughCount = 0, playerLaughCount = 0;
+        for (int i = 0; i < 120 * 70 && !(robotWarned && world.Boss.Stage == BossStage.AwaitingDoro); i++)
+        {
+            cues.Clear();
+            bool hadCow = world.Boss.Cow.Visible;
+            var previousMotion = world.Boss.Cow.Motion;
+            bool wasLaughing = world.Boss.PlayerLaughing;
+            float previousTime = world.Time, previousX = world.Player.X, previousAge = world.Player.AnimationClock;
+            world.Player.Invulnerability = 2;
+            world.Tick(Step, wasLaughing ? new RunInput { Jump = true, Move = 1 } : default);
+            if (previousMotion == PursuitMotion.Defeat && !world.Boss.Cow.Visible)
+            {
+                defeatFinished = true;
+                Check(world.Boss.PlayerLaughing && !world.Boss.ShowShip, "The player laugh starts after the cow's final defeat frame.");
+            }
+            if (wasLaughing)
+            {
+                Check(world.Time == previousTime && world.Player.X == previousX && world.Player.AnimationClock == previousAge,
+                    "The laugh freezes scoring and physics without consuming movement or jump input.");
+                if (!world.Boss.PlayerLaughing)
+                {
+                    playerLaughFinished = true;
+                    Check(world.Boss.Stage == BossStage.Retaliation && world.Boss.ShowShip, "The UFO returns after the player laugh.");
+                }
+            }
+            foreach (var cue in cues)
+            {
+                if (cue == SoundCue.BossLaugh)
+                {
+                    laughCount++;
+                    Check(world.Boss.Stage == BossStage.PlatformSpell && world.Boss.ShipRow == 2 &&
+                        world.Boss.ShipFrame == 3, "The laugh starts on the first open-mouth frame of the first visit.");
+                }
+                if (cue == SoundCue.PlayerLaugh)
+                {
+                    playerLaughCount++;
+                    Check(defeatFinished && world.Boss.PlayerLaughing && !world.Boss.ShowShip &&
+                        world.Boss.PlayerLaughProgress >= 1 / 3f, "Player laugh audio starts at the first open-mouth frame.");
+                }
+                if (cue == SoundCue.BossPound)
+                {
+                    poundCount++;
+                    Check(playerLaughFinished && !world.Boss.Cow.Visible && world.Boss.ShipRow == 4 &&
+                        world.Boss.ShipFrame == 2 * poundCount && !world.Boss.BeamsUnlocked,
+                        "Both dashboard hits play after the defeat and before the robot snap, on their impact poses.");
+                }
+                if (cue == SoundCue.BossSnap)
+                {
+                    snapCount++;
+                    Check(world.Boss.ShipRow == 3 && world.Boss.ShipFrame == 3, "Snaps land on the spark frame.");
+                    if (snapCount == 1)
+                        Check(!hadCow && world.Boss.Cow.Motion == PursuitMotion.Arriving && !world.Boss.BeamsUnlocked,
+                            "The first snap summons only the cow.");
+                    else
+                        Check(defeatFinished && poundCount == 2 && world.Boss.BeamsUnlocked && world.Enemies.Active == null,
+                            "Only the second snap schedules the beam robot, with a delay before entry.");
+                }
+            }
+            if (snapCount < 2) Check(world.Enemies.Active == null, "No beam robot appears before the second snap.");
+            robotWarned |= world.Enemies.Active?.Phase == BeamPhase.Charge;
+        }
+        Check(laughCount == 1 && playerLaughCount == 1 && snapCount == 2 && poundCount == 2 &&
+            robotWarned && world.Boss.Stage == BossStage.AwaitingDoro,
+            "The UFO and player laugh once each, both snaps occur, and the robot warns before the Doro milestone.");
+    }
+
+    static void BossLaughHasThreeBeats()
+    {
+        float[] samples = ChiptuneAudio.CreateBossLaughSamples();
+        Check(Mathf.Abs(samples.Length / 22050f - .85f) < .0001f, "Boss laugh is about 0.85 seconds.");
+        float peak = 0;
+        foreach (float sample in samples) peak = Mathf.Max(peak, Mathf.Abs(sample));
+        Check(peak > .1f && peak <= .72f, "The synthesized laugh is audible with headroom.");
+        float Energy(float begin, float end)
+        {
+            int first = Mathf.RoundToInt(begin * 22050), last = Mathf.RoundToInt(end * 22050);
+            float sum = 0;
+            for (int i = first; i < last; i++) sum += samples[i] * samples[i];
+            return sum / (last - first);
+        }
+        Check(Energy(.044f, .124f) > Energy(.176f, .198f) * 4 &&
+              Energy(.258f, .345f) > Energy(.397f, .421f) * 4 &&
+              Energy(.49f, .63f) > Energy(.746f, .82f) * 4,
+              "Three voiced beats are separated by clearly quieter intervals.");
+    }
+
+    static void DoroMilestoneAndLaserGrace()
+    {
+        var world = new RunWorld(42, Silent);
+        var footing = Surface(349, 554);
+        world.Player.Ground = footing;
+        world.Player.X = footing.X;
+        world.Player.Feet = footing.Y;
+        bool arrived = false, warned = false, attacked = false, fell = false, defeated = false;
+        bool lasersResumed = false;
+        var lastMotion = PursuitMotion.Hidden;
+        for (int i = 0; i < 120 * 100 && !lasersResumed; i++)
+        {
+            var previousEnemy = world.Enemies.Active;
+            world.Player.Invulnerability = 2;
+            world.Tick(Step, default);
+            var doro = world.Boss.Doro;
+            if (world.Score < GameTuning.DoroScore) Check(!doro.Visible, "Doro stays hidden before 600 points.");
+            if (doro.Visible)
+            {
+                Check(world.Boss.Stage == BossStage.DoroPursuit && !world.Boss.Cow.Visible,
+                    "Only one pursuer appears at a time.");
+                Check(previousEnemy != null || world.Enemies.Active == null, "Doro delays new lasers without canceling an existing warning or beam.");
+            }
+            if (!arrived && doro.Motion == PursuitMotion.Arriving)
+            {
+                arrived = true;
+                Check(world.Score == GameTuning.DoroScore && world.Boss.BeamsUnlocked,
+                    "Doro enters at 600 points after the UFO retaliation.");
+            }
+            warned |= doro.Motion == PursuitMotion.Warning && doro.WarningLocked;
+            attacked |= doro.Motion == PursuitMotion.Attacking;
+            fell |= doro.Motion == PursuitMotion.Falling;
+            if (lastMotion == PursuitMotion.Defeat && doro.Motion == PursuitMotion.Hidden)
+            {
+                defeated = true;
+                Check(world.Boss.Stage == BossStage.Cleared && doro.Attacks == doro.AttackLimit &&
+                    doro.Attacks >= GameTuning.MinPursuitAttacks && doro.Attacks <= GameTuning.MaxPursuitAttacks,
+                    "Doro finishes the shared attack budget, falls and leaves permanently.");
+            }
+            if (defeated)
+            {
+                Check(!doro.Visible, "Doro does not respawn when the score keeps rising.");
+                lasersResumed |= previousEnemy == null && world.Enemies.Active != null;
+            }
+            lastMotion = doro.Motion;
+        }
+        Check(arrived && warned && attacked && fell && defeated && lasersResumed,
+            "Doro enters, warns, attacks, retires into the void and laser robots resume.");
+    }
+
+    static Platform Surface(float x, float y) => new Platform {
+        X = x, PreviousX = x, Y = y, Width = 120, PreviousWidth = 120, BaseWidth = 120, Life = 99
+    };
+
+    static void Check(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+    }
+}

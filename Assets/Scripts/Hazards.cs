@@ -1,0 +1,303 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace PixelSurvival
+{
+    public enum EventKind { None, Ghosts, Bramble, Overdrive, Erosion }
+    public enum SoundCue { Jump, Land, Damage, Collapse, Pickup, Throw, Impact, Charge, Beam, End, Select, BossEnter, BossCast, BossSeal, CowWarning, CowLeap, CowFall, BossLaugh, BossSnap, BossPound, PlayerLaugh }
+
+    public sealed class EventManager
+    {
+        static readonly EventKind[] Rules = { EventKind.Ghosts, EventKind.Bramble, EventKind.Overdrive, EventKind.Erosion };
+        readonly System.Random random;
+        int previous = -1;
+        float next = GameTuning.FirstEvent;
+        public EventKind Active { get; private set; }
+        public float Remaining { get; private set; }
+        public string Title => Active switch {
+            EventKind.Ghosts => "GHOST PLATFORMS",
+            EventKind.Bramble => "SPIKE SURGE",
+            EventKind.Overdrive => "PLATFORM OVERDRIVE",
+            EventKind.Erosion => "PLATFORM EROSION",
+            _ => ""
+        };
+
+        public EventManager(System.Random random) => this.random = random;
+
+        public void Tick(float dt, float time, Difficulty difficulty)
+        {
+            if (Active != EventKind.None)
+            {
+                Remaining -= dt;
+                if (Remaining > 0) return;
+                Active = EventKind.None;
+                next = time + Mathf.Lerp(GameTuning.EventCooldownStart, GameTuning.EventCooldownEnd, difficulty.Pace) + random.Next(4);
+            }
+            if (time < next) return;
+            int choice = random.Next(Rules.Length - (previous >= 0 ? 1 : 0));
+            if (previous >= 0 && choice >= previous) choice++;
+            previous = choice;
+            Active = Rules[choice];
+            Remaining = GameTuning.EventDuration + random.Next(4);
+        }
+    }
+
+    public enum BeamPhase { Enter, Charge, Fire, Retreat }
+
+    public sealed class BeamEnemy
+    {
+        public int Side;
+        public float Y, Position, Timer, ChargeTime;
+        public BeamPhase Phase;
+        public float DisplayY => Phase == BeamPhase.Enter
+            ? Mathf.Lerp(105, Y, Mathf.SmoothStep(0, 1, 1 - Timer / GameTuning.EnemyEntry)) : Y;
+        public Rect Body => new Rect(Position - 21, DisplayY - 20, 42, 40);
+        public Rect Laser => new Rect(GameTuning.Wall, Y - 8, 720 - 2 * GameTuning.Wall, 16);
+    }
+
+    public sealed class EnemyManager
+    {
+        readonly System.Random random;
+        float next = GameTuning.FirstEnemy;
+        public BeamEnemy Active { get; private set; }
+
+        public EnemyManager(System.Random random) => this.random = random;
+
+        public void Tick(float dt, float time, Difficulty difficulty, Player player, Action damage, Action<SoundCue> sound)
+        {
+            if (Active == null)
+            {
+                if (time < next) return;
+                int side = random.Next(2) == 0 ? -1 : 1;
+                float y = Mathf.Clamp(player.Feet - 16, 185, 567);
+                Active = new BeamEnemy { Side = side, Position = side < 0 ? -34 : 754, Y = y,
+                    Timer = GameTuning.EnemyEntry, ChargeTime = difficulty.Charge };
+            }
+            var enemy = Active;
+            enemy.Timer -= dt;
+            float edge = enemy.Side < 0 ? 30 : 690;
+            switch (enemy.Phase)
+            {
+                case BeamPhase.Enter:
+                    enemy.Position = Mathf.MoveTowards(enemy.Position, edge, 175 * dt);
+                    if (enemy.Timer <= 0)
+                    {
+                        enemy.Phase = BeamPhase.Charge;
+                        enemy.Timer = enemy.ChargeTime;
+                        sound(SoundCue.Charge);
+                    }
+                    break;
+                case BeamPhase.Charge:
+                    if (enemy.Timer <= 0)
+                    {
+                        enemy.Phase = BeamPhase.Fire;
+                        enemy.Timer = GameTuning.BeamDuration;
+                        sound(SoundCue.Beam);
+                    }
+                    break;
+                case BeamPhase.Fire:
+                    if (enemy.Timer <= 0)
+                    {
+                        enemy.Phase = BeamPhase.Retreat;
+                        enemy.Timer = GameTuning.EnemyRetreat;
+                    }
+                    break;
+                case BeamPhase.Retreat:
+                    enemy.Position += enemy.Side * 175 * dt;
+                    if (enemy.Timer <= 0)
+                    {
+                        Active = null;
+                        next = time + difficulty.EnemyInterval + random.Next(3);
+                    }
+                    break;
+            }
+            if (Active != enemy) return;
+            bool beamHit = enemy.Phase == BeamPhase.Fire && enemy.Laser.Overlaps(player.Bounds);
+            bool bodyHit = (enemy.Phase == BeamPhase.Charge || enemy.Phase == BeamPhase.Fire) && enemy.Body.Overlaps(player.Bounds);
+            if (beamHit || bodyHit) damage();
+        }
+
+        public void ScheduleFirst(float time) => next = time;
+        public void DelayNext(float time) => next = Mathf.Max(next, time);
+
+        public void Interrupt()
+        {
+            if (Active == null) return;
+            Active.Phase = BeamPhase.Retreat;
+            Active.Timer = .38f;
+        }
+    }
+
+    public sealed class CratePickup
+    {
+        public Platform Support;
+        public float Offset;
+        public Vector2 Position => new Vector2(Support.X + Offset, Support.Y - ItemSystem.CrateRadius);
+    }
+
+    public sealed class ThrownCrate
+    {
+        public Vector2 Position, Velocity;
+        public float Angle, Spin;
+        public bool CanInterrupt;
+    }
+
+    public sealed class ItemSystem
+    {
+        public const float CrateRadius = 10;
+        public readonly List<ThrownCrate> Projectiles = new List<ThrownCrate>(8);
+        public CratePickup Pickup { get; private set; }
+        float next = 3;
+
+        public void Tick(float dt, float time, RunInput input, Player player, PlatformManager platforms,
+            EnemyManager enemies, Action<SoundCue> sound, Action<Vector2, int> impact, Action<int> score)
+        {
+            if (Pickup != null)
+            {
+                Vector2 position = Pickup.Position;
+                position.x = ClampCrateX(position.x);
+                Pickup.Offset = position.x - Pickup.Support.X;
+                if (Pickup.Support.Gone || Mathf.Abs(Pickup.Offset) >= Pickup.Support.Width * .5f)
+                {
+                    Projectiles.Add(new ThrownCrate {
+                        Position = position,
+                        Velocity = new Vector2((Pickup.Support.X - Pickup.Support.PreviousX) / dt, 0)
+                    });
+                    Pickup = null;
+                }
+            }
+            if (Pickup == null && Projectiles.Count == 0 && !player.HasCrate && time >= next)
+            {
+                Platform best = null;
+                float distance = float.PositiveInfinity;
+                foreach (var p in platforms.Active)
+                {
+                    if (p.Gone || p.Kind != PlatformKind.Relay || p.Remaining < 3 ||
+                        Mathf.Abs(p.X - p.Destination) > 45) continue;
+                    float candidate = Vector2.Distance(new Vector2(p.X, p.Y), new Vector2(player.X, player.Feet));
+                    if (candidate >= distance) continue;
+                    distance = candidate;
+                    best = p;
+                }
+                if (best != null) Pickup = new CratePickup { Support = best };
+            }
+
+            if (input.Interact && Pickup != null && !player.HasCrate &&
+                Vector2.Distance(new Vector2(player.X, player.Feet - 15), Pickup.Position) < 63)
+            {
+                sound(SoundCue.Pickup);
+                Pickup = null;
+                player.HasCrate = true;
+                player.PickupClock = .30f;
+            }
+
+            if (input.Throw && player.HasCrate)
+            {
+                int face = input.AimX < player.X ? -1 : 1;
+                player.Facing = face;
+                player.HasCrate = false;
+                player.PickupClock = 0;
+                Projectiles.Add(new ThrownCrate {
+                    Position = new Vector2(ClampCrateX(player.X + face * 22), player.Feet - 25),
+                    Velocity = new Vector2(face * GameTuning.ThrowSpeed, -GameTuning.ThrowLift),
+                    Spin = face * 520,
+                    CanInterrupt = true
+                });
+                sound(SoundCue.Throw);
+            }
+
+            for (int i = Projectiles.Count - 1; i >= 0; i--)
+            {
+                if (!MoveCrate(Projectiles[i], dt, platforms.Active, enemies, sound, impact, score)) continue;
+                if (Pickup == null) next = time + 2.5f;
+                Projectiles.RemoveAt(i);
+            }
+        }
+
+        bool MoveCrate(ThrownCrate box, float dt, List<Platform> platforms, EnemyManager enemies,
+            Action<SoundCue> sound, Action<Vector2, int> impact, Action<int> score)
+        {
+            Vector2 from = box.Position;
+            box.Velocity.y = Mathf.Min(850, box.Velocity.y + GameTuning.CrateGravity * dt);
+            Vector2 to = from + box.Velocity * dt;
+            float boundary = GameTuning.Wall + CrateRadius;
+            to.x = ClampCrateX(to.x);
+            box.Angle += box.Spin * dt;
+
+            var enemy = enemies.Active;
+            float enemyHit = box.CanInterrupt && enemy != null && enemy.Phase != BeamPhase.Retreat
+                ? Collision.SegmentHit(from, to, enemy.Body, CrateRadius) : float.PositiveInfinity;
+            Platform target = null;
+            float first = enemyHit;
+            Vector2 radius = new Vector2(0, CrateRadius);
+            foreach (var platform in platforms)
+            {
+                if (platform.Kind == PlatformKind.Fake) continue;
+                float contact = Collision.TopContact(from + radius, to + radius, CrateRadius * .85f, platform);
+                if (contact >= first) continue;
+                first = contact;
+                target = platform;
+            }
+
+            foreach (var platform in platforms)
+            {
+                if (platform.Gone || platform.Kind != PlatformKind.Fake) continue;
+                float contact = Collision.SegmentHit(from, to, platform.Bounds, CrateRadius);
+                if (float.IsPositiveInfinity(contact) || contact > first) continue;
+                platform.Gone = true;
+                score(40);
+                impact(Vector2.Lerp(from, to, contact), 3);
+                sound(SoundCue.Impact);
+            }
+
+            if (target != null)
+            {
+                Vector2 point = Vector2.Lerp(from, to, first);
+                float center = Mathf.Lerp(target.PreviousX, target.X, first);
+                float offset = Mathf.Clamp(point.x - center, -target.Width * .5f + 1, target.Width * .5f - 1);
+                box.Position = new Vector2(ClampCrateX(target.X + offset), target.Y - CrateRadius);
+                impact(box.Position + radius, 0);
+                sound(SoundCue.Impact);
+                if (target.Kind == PlatformKind.Bounce)
+                {
+                    box.Velocity.y = -415;
+                    box.Spin *= .65f;
+                    return false;
+                }
+                target.Trigger();
+                Pickup = new CratePickup { Support = target, Offset = box.Position.x - target.X };
+                return true;
+            }
+
+            if (!float.IsPositiveInfinity(enemyHit))
+            {
+                box.Position = Vector2.Lerp(from, to, enemyHit);
+                box.Velocity.x *= -.24f;
+                box.Velocity.y = Mathf.Min(box.Velocity.y, -90);
+                box.Spin *= -.46f;
+                box.CanInterrupt = false;
+                enemies.Interrupt();
+                score(180);
+                impact(box.Position, 2);
+                sound(SoundCue.Impact);
+                return false;
+            }
+
+            box.Position = to;
+            if ((to.x <= boundary && box.Velocity.x < 0) || (to.x >= GameTuning.ArenaSize - boundary && box.Velocity.x > 0))
+            {
+                if (Mathf.Abs(box.Velocity.x) > 60)
+                {
+                    impact(box.Position, 0);
+                    sound(SoundCue.Impact);
+                }
+                box.Velocity.x *= -.36f;
+                box.Spin *= -.47f;
+            }
+            return to.y - CrateRadius > GameTuning.ArenaSize;
+        }
+        static float ClampCrateX(float x) => Mathf.Clamp(x, GameTuning.Wall + CrateRadius,
+            GameTuning.ArenaSize - GameTuning.Wall - CrateRadius);
+    }
+}
