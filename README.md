@@ -24,6 +24,30 @@ Unity 6.6（6000.6.8f1）的單人像素平台生存遊戲。場地邏輯解析�
 - **600 分**，Doro 進場追跳並用同樣的落點預警撲擊。攻擊 2–5 次後會踩空，播放翻倒與煙塵退場動畫。前一段演出若仍在播放，Doro 會等它播完。Doro 在場期間會延後新的雷射機器人，當前機器人可以完成它的攻擊。
 - 在 `GameTuning.cs` 可調整 `BossSpellScore`、`BossSummonScore`、`DoroScore`、`MinPursuitAttacks`、`MaxPursuitAttacks` 及 `PlayerLaughSeconds`。
 
+## 新角色動畫：棕髮企鵝
+
+在 Unity 選 **Pixel Survival → Preview penguin animation**，不必進入 Play 模式即可預覽。支援播放、暫停、重新播放、1–30 FPS、逐格檢查、循環與左右翻轉；預設為 12 FPS，16 格共約 1.33 秒。綠色水平線為腳底基準線。
+
+素材使用提供文字檔同一輸出資料夾的 `sprite_16_frames_natural_hair_sheet.png`，原樣匯入為 `Assets/Resources/PenguinAtlas.png`。實際圖集為 **1152 × 1760、4 欄 × 4 列、每格 288 × 440**，依先左後右、先上後下播放。文字檔提到的 1072 × 1720 是生成參考規格，播放採用實際素材尺寸。保留完整頭髮、雙鰭、橘色提示和吐氣效果，使用透明、無壓縮、Point filtering、無 mipmaps 的匯入設定。
+
+動畫順序為微笑待機 → 蓄力抬鰭 → 閉眼大喊（第 9 格最強）→ 收勢 → 吐氣 → 回到微笑。原始動畫說明保存在 `Assets/AnimationSources/PenguinGenerationPrompt.txt`。
+
+首次匯入會建立 `Assets/Prefabs/Penguin.prefab`，也能從 **Pixel Survival → Create penguin animation prefab** 建立或選取。Prefab 的 `PenguinAnimation` 使用 SpriteRenderer 播放整格動畫，支援循環及單次播放，提供 `Play()`、`Pause()`、`Resume()`、`SetFrame()`；世界座標原點位於腳底。`FrameUV()` 可供現有 IMGUI 場地繪製系統共用。現有遊戲相機的 cullingMask 為 0，因此直接拖進 Survival 場景不會顯示 SpriteRenderer；目前請使用專用預覽視窗檢查，接入玩法時再由場地繪製系統顯示。
+
+角色動畫已建立；以下射擊模型獨立準備，尚未接入實際遊戲。
+
+### 企鵝射擊機制準備（尚未接入遊戲）
+
+`Assets/Settings/PenguinShooter.asset` 是獨立設定資產，可在 Inspector 調整。預設隨機選擇上、下、左、右其中一側，沿該側的中央、向場內內縮 28 像素出現；關閉 Random Edge 後可指定 Edge，Edge Position 控制沿邊位置（0–1）。未設定自動生成時間、分數門檻或出現頻率。
+
+出現後等待 **1 秒**，在發射瞬間記錄玩家中心位置，向該位置發射 **1 顆直線子彈**；玩家移動後子彈不轉向、不追蹤。預設彈速 260 像素／秒、半徑 6 像素、傷害 1、存活 4 秒；發射後 0.65 秒敵人進入退場狀態，已發射子彈繼續飛行。以上數值均可調整。
+
+`PenguinShooter` 為獨立模擬類別：建立時傳入設定、可遊玩的場地矩形及隨機來源；每步呼叫 `Tick(dt, playerCenter)`。採用現有場地座標（右為 +X、下為 +Y），一秒延遲從模型建立起算。暫停時停止 Tick 即會一起暫停。設定在建立時複製，修改資產不影響已存在的敵人。提供 Waiting → Fired → Retired 狀態、WarningProgress、鎖定目標與子彈資料供後續呈現。
+
+`PenguinBullet` 提供當前／前一步位置、速度、半徑、傷害及 Active。未接入碰撞或傷害；後續應使用前後位置做掃掠判定，命中後呼叫 `Consume()`，再沿用玩家既有受傷無敵規則。Retired 只表示敵人退場，呼叫端仍需更新尚未消失的子彈。角色動畫、發射特效、音效、場外回收及生成排程均待正式整合。
+
+選 **Pixel Survival → Check penguin shooter preparation** 可執行獨立機制檢查。此機制沒有掛入 `RunWorld`、`GameManager`、`ArenaView`、場景或角色 Prefab，因此目前遊戲不會生成此敵人或子彈。
+
 ## 操作
 
 | 按鍵 | 動作 |
