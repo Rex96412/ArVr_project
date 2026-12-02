@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using static PixelSurvival.PixelDraw;
 
@@ -11,14 +12,21 @@ namespace PixelSurvival
         ArenaView arena;
         InterfaceView ui;
         ChiptuneAudio audioEngine;
+        BackgroundMusic music;
         Action toggleSound;
         float accumulator;
         RunInput pending;
+        readonly List<Vector2> crateGuide = new List<Vector2>(48);
         bool debug;
         public ScreenState State { get; private set; }
         public RunWorld World { get; private set; }
         public int BestScore { get; private set; }
         public bool SoundOn => audioEngine.Enabled;
+        public float MusicVolume
+        {
+            get => music.Volume;
+            set => music.Volume = value;
+        }
 
         void Awake()
         {
@@ -31,6 +39,7 @@ namespace PixelSurvival
             camera.orthographic = true;
             if (GetComponent<AudioListener>() == null) gameObject.AddComponent<AudioListener>();
             audioEngine = new ChiptuneAudio(gameObject.AddComponent<AudioSource>());
+            music = new BackgroundMusic(gameObject);
             toggleSound = ToggleSound;
             BestScore = PlayerPrefs.GetInt(BestScoreKey, 0);
             draw = new PixelDraw();
@@ -40,6 +49,7 @@ namespace PixelSurvival
 
         void OnDestroy()
         {
+            PlayerPrefs.Save();
             draw?.Dispose();
             audioEngine?.Dispose();
         }
@@ -52,6 +62,7 @@ namespace PixelSurvival
         public void StartRun()
         {
             World = new RunWorld(Guid.NewGuid().GetHashCode(), audioEngine.Play);
+            music.Reset();
             ClearInput();
             State = ScreenState.Playing;
             audioEngine.Play(SoundCue.Select);
@@ -86,6 +97,11 @@ namespace PixelSurvival
         {
             accumulator = 0;
             pending = default;
+        }
+
+        void LateUpdate()
+        {
+            music.Update(State, World?.Boss.ShowShip ?? false, SoundOn, Time.unscaledDeltaTime);
         }
 
         void Update()
@@ -158,10 +174,20 @@ namespace PixelSurvival
                     draw.Text($"TICK 120 HZ  |  PLATFORMS {World.Platforms.Active.Count}  |  PACE {World.Difficulty.Pace:0.00}",
                         new Rect(34, 83, 480, 22), 11, Mint);
                 Vector2 pointer = Event.current.mousePosition;
-                if (draw.Click(new Rect(23, 78, 674, 611)) && !World.Boss.FreezesWorld)
+                var aimArea = new Rect(23, 78, 674, 611);
+                if (World.Player.HasCrate && !World.Boss.FreezesWorld && aimArea.Contains(pointer))
                 {
-                    pending.Throw = true;
-                    pending.AimX = pointer.x;
+                    if (draw.Painting)
+                    {
+                        var landing = World.Items.Preview(World.Player, pointer, World.Platforms.Active,
+                            World.Enemies, crateGuide);
+                        arena.DrawCrateAim(crateGuide, landing, Time.unscaledTime);
+                    }
+                    if (draw.Click(aimArea))
+                    {
+                        pending.Throw = true;
+                        pending.Aim = pointer;
+                    }
                 }
             }
             if (!wasPlaying) ui.Overlay(this, wide, Time.unscaledTime);

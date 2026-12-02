@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using static PixelSurvival.PixelDraw;
 
@@ -11,6 +12,31 @@ namespace PixelSurvival
         {
             this.draw = draw;
             Boss = new BossView(draw);
+        }
+
+        public void DrawCrateAim(List<Vector2> dots, Vector2? landing, float clock)
+        {
+            foreach (var dot in dots)
+                draw.Fill(Mathf.Round(dot.x) - 1, Mathf.Round(dot.y) - 1, 3, 3, Fade(Pale, .65f));
+
+            if (!landing.HasValue) return;
+            Vector2 center = landing.Value;
+            Color red = Hex(0xFF564D);
+            draw.Fill(Mathf.Round(center.x) - 2, Mathf.Round(center.y) - 2, 5, 5, Fade(red, .8f));
+            float pulse = Mathf.Repeat(clock * 1.6f, 1f);
+            DrawCrateRing(center, 8, Fade(red, .7f));
+            DrawCrateRing(center, Mathf.Lerp(8, 24, pulse), Fade(red, Mathf.Lerp(.85f, .25f, pulse)));
+        }
+
+        void DrawCrateRing(Vector2 center, float radius, Color color)
+        {
+            for (int i = 0; i < 40; i++)
+            {
+                float angle = i * (2 * Mathf.PI / 40);
+                float x = Mathf.Round(center.x + Mathf.Cos(angle) * radius);
+                float y = Mathf.Round(center.y + Mathf.Sin(angle) * radius);
+                draw.Fill(x - 1, y - 1, 3, 3, color);
+            }
         }
 
         public void Render(RunWorld world, bool debug, float idle)
