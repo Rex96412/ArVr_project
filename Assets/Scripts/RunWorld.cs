@@ -24,7 +24,7 @@ namespace PixelSurvival
         public readonly List<Particle> Particles = new List<Particle>(180);
         readonly System.Random effects;
         readonly Action<SoundCue> sound;
-        readonly Action damage;
+        readonly Action damage, beamDodged;
         readonly Action<Platform> collapse;
         readonly Action<Vector2, int> impact;
         readonly Action<int> addScore;
@@ -47,6 +47,7 @@ namespace PixelSurvival
             Player = new Player(Platforms.Starter);
             Platforms.Starter.Visit();
             damage = Damage;
+            beamDodged = () => AddScore(GameTuning.BeamDodgePoints);
             collapse = Collapse;
             impact = Impact;
             addScore = AddScore;
@@ -87,9 +88,10 @@ namespace PixelSurvival
             Boss.Tick(dt, Player, Platforms);
             if (!beamsWereUnlocked && Boss.BeamsUnlocked)
                 Enemies.ScheduleFirst(Time + GameTuning.BossBeamDelay);
+            if (Boss.HoldsBackBeams) Enemies.SuppressUntil(Time + GameTuning.MiniBossBeamGrace);
             Items.Tick(dt, Time, input, Player, Platforms, Enemies, sound, impact, addScore);
-            if (Boss.HoldsBackBeams) Enemies.DelayNext(Time + GameTuning.MiniBossBeamGrace);
-            if (Boss.BeamsUnlocked) Enemies.Tick(dt, Time, difficulty, Player, damage, sound);
+            if (Boss.BeamsUnlocked && !Boss.HoldsBackBeams)
+                Enemies.Tick(dt, Time, difficulty, Player, damage, sound, beamDodged);
             TickParticles(dt);
             if (Player.Health <= 0) Finish(EndReason.NoHealth);
             else if (Player.Feet > GameTuning.DeathLine) Finish(EndReason.Void);

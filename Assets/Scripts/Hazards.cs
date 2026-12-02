@@ -50,6 +50,7 @@ namespace PixelSurvival
         public int Side;
         public float Y, Position, Timer, ChargeTime;
         public BeamPhase Phase;
+        public bool PlayerTouchedBeam;
         public float DisplayY => Phase == BeamPhase.Enter
             ? Mathf.Lerp(105, Y, Mathf.SmoothStep(0, 1, 1 - Timer / GameTuning.EnemyEntry)) : Y;
         public Rect Body => new Rect(Position - 21, DisplayY - 20, 42, 40);
@@ -64,7 +65,8 @@ namespace PixelSurvival
 
         public EnemyManager(System.Random random) => this.random = random;
 
-        public void Tick(float dt, float time, Difficulty difficulty, Player player, Action damage, Action<SoundCue> sound)
+        public void Tick(float dt, float time, Difficulty difficulty, Player player, Action damage, Action<SoundCue> sound,
+            Action onDodge = null)
         {
             if (Active == null)
             {
@@ -101,6 +103,7 @@ namespace PixelSurvival
                     {
                         enemy.Phase = BeamPhase.Retreat;
                         enemy.Timer = GameTuning.EnemyRetreat;
+                        if (!enemy.PlayerTouchedBeam) onDodge?.Invoke();
                     }
                     break;
                 case BeamPhase.Retreat:
@@ -115,11 +118,16 @@ namespace PixelSurvival
             if (Active != enemy) return;
             bool beamHit = enemy.Phase == BeamPhase.Fire && enemy.Laser.Overlaps(player.Bounds);
             bool bodyHit = (enemy.Phase == BeamPhase.Charge || enemy.Phase == BeamPhase.Fire) && enemy.Body.Overlaps(player.Bounds);
+            if (beamHit) enemy.PlayerTouchedBeam = true;
             if (beamHit || bodyHit) damage();
         }
 
         public void ScheduleFirst(float time) => next = time;
-        public void DelayNext(float time) => next = Mathf.Max(next, time);
+        public void SuppressUntil(float time)
+        {
+            Active = null;
+            next = Mathf.Max(next, time);
+        }
 
         public void Interrupt()
         {

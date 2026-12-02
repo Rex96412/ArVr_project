@@ -7,8 +7,8 @@ namespace PixelSurvival
         public const int ArenaSize = 720, Wall = 26, HudBottom = 82, VoidTop = 630, DeathLine = 692;
         public const int MaxHealth = 3;
         public const int NormalPlatformPoints = 5, SpecialPlatformPoints = 10, FakePlatformPoints = 10;
-        public const int BossSpellScore = 75, BossSummonScore = 500, MiniBossInterval = 400;
-        public const int DoroScore = BossSummonScore + MiniBossInterval, MiniBossDefeatPoints = 200;
+        public const int BossSpellScore = 75, BossSummonScore = 300, MiniBossInterval = 400;
+        public const int DoroScore = BossSummonScore + MiniBossInterval, MiniBossDefeatPoints = 200, BeamDodgePoints = 10;
         public const int MinPursuitAttacks = 2, MaxPursuitAttacks = 5;
         public const float BossFirstVisitSeconds = 12f, BossCastHitStop = .32f;
         public const int BossMinSpells = 2, BossMaxSpells = 3;
@@ -19,7 +19,7 @@ namespace PixelSurvival
         public const float CowWarning = .74f, CowLockedWarning = .49f;
         public const float CowFollowFlight = .46f, CowAttackFlight = .59f, CowAttackArc = 73f;
         public const float Step = 1f / 120f;
-        public const float Gravity = 1660f, JumpSpeed = 655f, BounceSpeed = 785f;
+        public const float Gravity = 1660f, JumpSpeed = 655f, BounceSpeed = 785f, DropSpeed = 245f;
         public const float RunSpeed = 248f, GroundAcceleration = 2800f, AirAcceleration = 1480f;
         public const float JumpBuffer = .13f, CoyoteTime = .11f, Invulnerability = 1.10f;
         public const float ProgressSeconds = 165f;

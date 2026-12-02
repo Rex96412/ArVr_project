@@ -22,9 +22,11 @@ public static class GameplayChecks
         ReachFirstRelay();
         ScoreUniquePlatforms();
         JumpForgivenessAndCarry();
+        DropThroughAndFastFall();
         SpecialPlatforms();
         DamageVoidAndReset();
         BeamTiming();
+        BeamDodgeReward();
         CrateInteractions();
         CratePersistsAndFalls();
         CrateLandingKeepsContactPoint();
@@ -39,9 +41,9 @@ public static class GameplayChecks
         DoroDashLocksAndClearsDrop();
         RepeatedMiniBossesAndRewards();
 #if UNITY_EDITOR
-        Debug.Log("Pixel Survival: twenty gameplay check groups passed.");
+        Debug.Log("Pixel Survival: twenty-two gameplay check groups passed.");
 #else
-        Console.WriteLine("Pixel Survival: twenty gameplay check groups passed.");
+        Console.WriteLine("Pixel Survival: twenty-two gameplay check groups passed.");
 #endif
     }
 
@@ -182,6 +184,28 @@ public static class GameplayChecks
         Check(p.Ground == null && p.Vy < 0, "Buffered jump fires on landing.");
     }
 
+    static void DropThroughAndFastFall()
+    {
+        var upper = Surface(345, 460);
+        upper.Speed = 100;
+        upper.Direction = 1;
+        var lower = Surface(345, 547);
+        var platforms = new List<Platform> { upper, lower };
+        var player = new Player(upper);
+        upper.Tick(Step);
+        player.Tick(Step, new RunInput { Drop = true, Jump = true }, platforms);
+        Check(player.Ground == null && !player.Jumped && player.Feet > upper.Y &&
+            player.Vy >= GameTuning.DropSpeed && player.X > 345,
+            "A drop releases the moving platform only after carrying the player and takes precedence over jump.");
+        for (int i = 0; i < 120 && player.Ground == null; i++) player.Tick(Step, default, platforms);
+        Check(player.Ground == lower && player.Feet == lower.Y,
+            "Dropping through the current surface still lands on the next one.");
+        player.Tick(Step, new RunInput { Jump = true }, platforms);
+        Check(player.Vy < 0 && player.Ground == null, "The player is now rising.");
+        player.Tick(Step, new RunInput { Drop = true }, platforms);
+        Check(player.Vy >= GameTuning.DropSpeed, "A midair drop cancels the rise and starts falling.");
+    }
+
     static void SpecialPlatforms()
     {
         var bounce = Surface(250, 450);
@@ -254,6 +278,44 @@ public static class GameplayChecks
             }
         }
         Check(fired && hits > 0 && manager.Active == null, "Beam damages on its drawn band and leaves.");
+    }
+
+    static void BeamDodgeReward()
+    {
+        for (int outcome = 0; outcome < 4; outcome++)
+        {
+            var manager = new EnemyManager(new System.Random(31));
+            var player = new Player(Surface(345, 510)) { Invulnerability = 10 };
+            float time = 1;
+            int points = 0, damageAttempts = 0;
+            void Tick()
+            {
+                time += Step;
+                manager.Tick(Step, time, new Difficulty(time), player, () => {
+                    damageAttempts++;
+                    player.Damage();
+                }, Silent, () => points += GameTuning.BeamDodgePoints);
+            }
+            manager.ScheduleFirst(time);
+            Tick();
+            manager.Active.Phase = BeamPhase.Fire;
+            manager.Active.Timer = GameTuning.BeamDuration;
+            if (outcome != 1) player.Feet -= 90;
+            Tick();
+
+            if (outcome == 1) player.Feet -= 90;
+            if (outcome == 2) manager.Interrupt();
+            if (outcome == 3) manager.SuppressUntil(time + 2f);
+
+            for (int i = 0; i < 120; i++) Tick();
+            Check(points == (outcome == 0 ? GameTuning.BeamDodgePoints : 0),
+                "Only a complete laser volley with no contact awards ten once.");
+            if (outcome == 1)
+                Check(damageAttempts > 0 && player.Health == GameTuning.MaxHealth,
+                    "Even an invulnerable contact disqualifies the dodge reward.");
+            if (outcome == 3)
+                Check(manager.Active == null, "An interrupted boss window keeps the laser out and gives no points.");
+        }
     }
 
     static void CrateInteractions()
@@ -490,7 +552,7 @@ public static class GameplayChecks
         EarnFixtureScore(world, GameTuning.BossSummonScore);
         world.Tick(Step, default);
         Check(world.Score == GameTuning.BossSummonScore && world.Boss.Stage == BossStage.Summoning,
-            "The UFO returns at 500 points to summon the cow.");
+            "The UFO returns at 300 points to summon the cow.");
         float secondTime = world.Time;
         for (int i = 0; i < 120 * (GameTuning.BossVisitSeconds + 1) && world.Boss.Stage == BossStage.Summoning; i++)
         {
@@ -715,7 +777,7 @@ public static class GameplayChecks
         world.Player.X = footing.X;
         world.Player.Feet = footing.Y;
         bool arrived = false, warned = false, attacked = false, fell = false, defeated = false;
-        bool lasersResumed = false;
+        bool lasersResumed = false, hadActiveBeamAtEntry = false;
         var lastMotion = DoroMotion.Hidden;
         for (int i = 0; i < 120 * 195 && !lasersResumed; i++)
         {
@@ -724,23 +786,33 @@ public static class GameplayChecks
             if (world.Boss.Stage == BossStage.BetweenVisits && world.Score < GameTuning.BossSummonScore)
                 EarnFixtureScore(world, GameTuning.BossSummonScore);
             if (world.Boss.Stage == BossStage.BetweenVisits && world.Boss.BeamsUnlocked && world.Score < GameTuning.DoroScore)
+            {
                 EarnFixtureScore(world, GameTuning.DoroScore);
+                if (world.Enemies.Active == null)
+                {
+                    world.Enemies.ScheduleFirst(world.Time);
+                    world.Enemies.Tick(Step, world.Time, world.Difficulty, world.Player, () => { }, Silent);
+                }
+                world.Enemies.Active.Phase = BeamPhase.Fire;
+                world.Enemies.Active.Timer = GameTuning.BeamDuration;
+                hadActiveBeamAtEntry = true;
+            }
             var previousEnemy = world.Enemies.Active;
             world.Player.Invulnerability = 2;
             world.Tick(Step, default);
             var doro = world.Boss.Doro;
-            if (world.Score < GameTuning.DoroScore) Check(!doro.Visible, "Doro stays hidden before 900 points.");
+            if (world.Score < GameTuning.DoroScore) Check(!doro.Visible, "Doro stays hidden before 700 points.");
             if (doro.Visible)
             {
                 Check(world.Boss.Stage == BossStage.DoroPursuit && !world.Boss.Cow.Visible,
                     "Only one pursuer appears at a time.");
-                Check(previousEnemy != null || world.Enemies.Active == null, "Doro delays new lasers without canceling an existing warning or beam.");
+                Check(world.Enemies.Active == null, "The existing laser is canceled and no new laser overlaps the encounter.");
             }
             if (!arrived && doro.Motion == DoroMotion.Arriving)
             {
                 arrived = true;
                 Check(world.Score == GameTuning.DoroScore && world.Boss.BeamsUnlocked,
-                    "Doro enters at 900 points after the UFO retaliation.");
+                    "Doro enters at 700 points after the UFO retaliation.");
             }
             warned |= doro.Motion == DoroMotion.Warning;
             attacked |= doro.Motion == DoroMotion.Dashing;
@@ -760,7 +832,7 @@ public static class GameplayChecks
             }
             lastMotion = doro.Motion;
         }
-        Check(arrived && warned && attacked && fell && defeated && lasersResumed,
+        Check(hadActiveBeamAtEntry && arrived && warned && attacked && fell && defeated && lasersResumed,
             "Doro enters, warns, attacks, retires into the void and laser robots resume.");
     }
 

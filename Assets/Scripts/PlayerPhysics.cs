@@ -6,7 +6,7 @@ namespace PixelSurvival
     public struct RunInput
     {
         public int Move;
-        public bool Jump, Interact, Throw;
+        public bool Jump, Drop, Interact, Throw;
         public float AimX;
     }
 
@@ -39,6 +39,7 @@ namespace PixelSurvival
             Invulnerability = Mathf.Max(0, Invulnerability - dt);
             JumpBuffer = input.Jump ? GameTuning.JumpBuffer : Mathf.Max(0, JumpBuffer - dt);
             if (Ground != null && Ground.Gone) Ground = null;
+            Platform dropThrough = input.Drop ? Ground : null;
             Coyote = Ground != null ? GameTuning.CoyoteTime : Mathf.Max(0, Coyote - dt);
             if (input.Move != 0) Facing = input.Move;
             float acceleration = Ground != null ? GameTuning.GroundAcceleration : GameTuning.AirAcceleration;
@@ -48,7 +49,13 @@ namespace PixelSurvival
             X = Mathf.Clamp(X + Vx * dt, GameTuning.Wall + HalfWidth, 720 - GameTuning.Wall - HalfWidth);
             if (Ground != null && (X + HalfWidth <= Ground.Left || X - HalfWidth >= Ground.Right))
                 Ground = null;
-            if (JumpBuffer > 0 && Coyote > 0) Jump();
+            if (input.Drop)
+            {
+                Ground = null;
+                Vy = Mathf.Max(Vy, GameTuning.DropSpeed);
+                Coyote = JumpBuffer = 0;
+            }
+            else if (JumpBuffer > 0 && Coyote > 0) Jump();
 
             if (Ground != null) return;
             float oldFeet = Feet;
@@ -68,7 +75,7 @@ namespace PixelSurvival
             float first = float.PositiveInfinity;
             foreach (var platform in platforms)
             {
-                if (platform.Kind == PlatformKind.Fake) continue;
+                if (platform == dropThrough || platform.Kind == PlatformKind.Fake) continue;
                 float contact = Collision.TopContact(from, to, HalfWidth, platform);
                 if (contact >= first) continue;
                 first = contact;

@@ -44,10 +44,11 @@ namespace PixelSurvival
             draw.Outline(new Rect(756, 294, 356, 229), Edge);
             MiniHeading("CONTROLS", 776, 310, Gold);
             Control("A / D   or   ← →", "Move", 776, 344, 312);
-            Control("SPACE / W / ↑", "Jump", 776, 377, 312);
-            Control("E", "Pick up crate", 776, 410, 312);
-            Control("LEFT CLICK", "Aim & throw", 776, 443, 312);
-            Control("ESC", "Pause", 776, 476, 312);
+            Control("SPACE / W / ↑", "Jump", 776, 372, 312);
+            Control("S / ↓", "Drop", 776, 400, 312);
+            Control("E", "Pick up crate", 776, 428, 312);
+            Control("LEFT CLICK", "Aim & throw", 776, 456, 312);
+            Control("ESC", "Pause", 776, 484, 312);
 
             draw.Fill(756, 544, 356, 146, Panel);
             draw.Outline(new Rect(756, 544, 356, 146), Edge);
@@ -147,11 +148,12 @@ namespace PixelSurvival
             Center("First landings score +5 on normal and +10 on special platforms.", 220, 20, 16, Muted, false);
             Center("Visited platforms dim. Flashing platforms are about to vanish.", 245, 20, 16, Muted, false);
             Center("Break a dashed purple fake platform for +10.", 270, 20, 16, Muted, false);
-            Control("A / D  or  ← →", "Move", 151, 317, 418);
-            Control("SPACE / W / ↑", "Jump", 151, 354, 418);
-            Control("E", "Pick up crate", 151, 391, 418);
-            Control("LEFT CLICK", "Aim & throw", 151, 428, 418);
-            Control("ESC / F3", "Pause / hitboxes", 151, 465, 418);
+            Control("A / D  or  ← →", "Move", 151, 313, 418);
+            Control("SPACE / W / ↑", "Jump", 151, 349, 418);
+            Control("S / ↓", "Drop through platform", 151, 385, 418);
+            Control("E", "Pick up crate", 151, 421, 418);
+            Control("LEFT CLICK", "Aim & throw", 151, 457, 418);
+            Control("ESC / F3", "Pause / hitboxes", 151, 493, 418);
             if (draw.Button(new Rect(151, 553, 418, 43), "BACK", true)) game.MainMenu();
         }
 

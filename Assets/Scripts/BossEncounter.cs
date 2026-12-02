@@ -25,7 +25,7 @@ namespace PixelSurvival
         readonly Action<int> awardPoints;
         int miniBossesStarted;
         public int NextMiniBossScore => GameTuning.BossSummonScore + miniBossesStarted * GameTuning.MiniBossInterval;
-        public bool HoldsBackBeams => Stage is BossStage.Summoning or BossStage.Pursuit or BossStage.DoroPursuit ||
+        public bool HoldsBackBeams => Stage is BossStage.Summoning or BossStage.Pursuit or BossStage.PlayerLaugh or BossStage.DoroPursuit ||
             (Stage == BossStage.Retaliation && VisitTime < RetaliationSnapStart + 3 * SnapFrameSeconds);
         public BossStage Stage { get; private set; }
         public float VisitTime { get; private set; }

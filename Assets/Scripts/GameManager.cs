@@ -109,13 +109,14 @@ namespace PixelSurvival
             bool right = Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow);
             pending.Move = (right ? 1 : 0) - (left ? 1 : 0);
             pending.Jump |= Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.W) || Input.GetKeyDown(KeyCode.UpArrow);
+            pending.Drop |= Input.GetKeyDown(KeyCode.S) || Input.GetKeyDown(KeyCode.DownArrow);
             pending.Interact |= Input.GetKeyDown(KeyCode.E);
             // Mouse clicks are queued by OnGUI so UI clicks never throw a carried crate.
             accumulator += Mathf.Min(Time.unscaledDeltaTime, .1f);
             while (accumulator >= GameTuning.Step)
             {
                 World.Tick(GameTuning.Step, pending);
-                pending.Jump = pending.Interact = pending.Throw = false;
+                pending.Jump = pending.Drop = pending.Interact = pending.Throw = false;
                 accumulator -= GameTuning.Step;
                 if (World.End == EndReason.None) continue;
                 State = ScreenState.Over;
