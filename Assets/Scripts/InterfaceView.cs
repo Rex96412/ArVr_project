@@ -123,7 +123,7 @@ namespace PixelSurvival
 
         void Menu(GameManager game, bool wide, float clock)
         {
-            var box = new Rect(128, 157, 464, 430);
+            var box = new Rect(128, 157, 464, 444);
             Card(box);
             Center("ENDLESS  /  ARCADE SURVIVAL", 179, 28, 13, Mint, true, true);
             Center("Pixel Platform", 206, 69, 55, Pale, false, true);
@@ -138,6 +138,7 @@ namespace PixelSurvival
             float width = wide ? 372 : 178;
             if (draw.Button(new Rect(174, 532, width, 32), "HOW TO PLAY", false, 13)) game.OpenHelp();
             if (!wide && draw.Button(new Rect(368, 532, 178, 32), game.SoundOn ? "SOUND ON" : "SOUND OFF", false, 13)) game.ToggleSound();
+            MusicSlider(game, 174, 571, 372);
             Center("ENTER TO START", 605, 30, 12, Muted, true);
         }
 
@@ -159,13 +160,23 @@ namespace PixelSurvival
 
         void Pause(GameManager game)
         {
-            Card(new Rect(137, 206, 446, 325));
+            Card(new Rect(137, 206, 446, 348));
             Center("RUN PAUSED", 228, 24, 13, Mint, true, true);
             Center("Take a breath.", 261, 61, 50, Pale, false, true);
             if (draw.Button(new Rect(179, 350, 362, 51), "RESUME", true)) game.TogglePause();
             if (draw.Button(new Rect(179, 419, 173, 40), "MAIN MENU", false, 13)) game.MainMenu();
             if (draw.Button(new Rect(368, 419, 173, 40), game.SoundOn ? "SOUND ON" : "SOUND OFF", false, 13)) game.ToggleSound();
-            Center("ESC TO RESUME", 477, 26, 12, Muted, true);
+            MusicSlider(game, 179, 473, 362);
+            Center("ESC TO RESUME", 510, 26, 12, Muted, true);
+        }
+
+        void MusicSlider(GameManager game, int x, int y, int width)
+        {
+            Label("BGM VOLUME", x, y, 112, 22, 13, Pale, true, true);
+            game.MusicVolume = GUI.HorizontalSlider(new Rect(x + 116, y + 4, width - 178, 18),
+                game.MusicVolume, 0, 1);
+            Label($"{Mathf.RoundToInt(game.MusicVolume * 100)}%", x + width - 54, y,
+                54, 22, 13, Mint, true, true, TextAnchor.MiddleRight);
         }
 
         void Over(GameManager game)

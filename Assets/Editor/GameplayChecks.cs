@@ -125,13 +125,17 @@ public static class GameplayChecks
         enemy.Tick(Step, 1, new Difficulty(1), world.Player, () => { }, Silent);
         var items = new ItemSystem();
         var target = enemy.Active;
+        target.Phase = BeamPhase.Recovery;
         items.Projectiles.Add(new ThrownCrate {
             Position = target.Body.center, Velocity = Vector2.zero, CanInterrupt = true
         });
         int robotPoints = 0;
         items.Tick(Step, 1, default, world.Player, world.Platforms, enemy, Silent, IgnoreImpact, points => robotPoints += points);
-        Check(target.Phase == BeamPhase.Retreat && robotPoints == 0,
-            "Crates can still interrupt laser robots without awarding legacy points.");
+        Check(target.Phase == BeamPhase.Retreat && robotPoints == 20,
+            "Interrupting a laser robot with a crate awards twenty points.");
+        items.Projectiles.Add(new ThrownCrate { Position = target.Body.center, CanInterrupt = true });
+        items.Tick(Step, 1 + Step, default, world.Player, world.Platforms, enemy, Silent, IgnoreImpact, points => robotPoints += points);
+        Check(robotPoints == 20, "A retreating laser robot cannot award points again.");
     }
 
     static void LandOnFixture(RunWorld world, Platform surface)
@@ -262,7 +266,9 @@ public static class GameplayChecks
         float time = GameTuning.FirstEnemy;
         manager.Tick(Step, time, new Difficulty(time), p, damage, Silent);
         bool warned = false, fired = false;
-        for (int i = 0; i < 390; i++)
+        int recoveryTicks = 0, hitsAtRecovery = 0;
+        float recoveryX = 0;
+        for (int i = 0; i < 720; i++)
         {
             time += Step;
             manager.Tick(Step, time, new Difficulty(time), p, damage, Silent);
@@ -276,7 +282,21 @@ public static class GameplayChecks
                 Check(warned, "The beam always warns before firing.");
                 fired = true;
             }
+            if (manager.Active?.Phase == BeamPhase.Recovery)
+            {
+                if (recoveryTicks == 0)
+                {
+                    Check(fired, "Recovery starts after firing.");
+                    recoveryX = manager.Active.Position;
+                    hitsAtRecovery = hits;
+                }
+                recoveryTicks++;
+                Check(manager.Active.Position == recoveryX && hits == hitsAtRecovery,
+                    "The robot stays still and the beam deals no damage during recovery.");
+            }
         }
+        Check(Mathf.Abs(recoveryTicks * Step - 2f) <= Step * 1.01f,
+            "The robot remains in recovery for two seconds.");
         Check(fired && hits > 0 && manager.Active == null, "Beam damages on its drawn band and leaves.");
     }
 
@@ -332,7 +352,12 @@ public static class GameplayChecks
         decoy.Width = 30;
         decoy.Kind = PlatformKind.Fake;
         platforms.Active.Add(decoy);
-        items.Tick(Step, 3.2f, new RunInput { Throw = true, AimX = 720 }, player, platforms, enemy, Silent, IgnoreImpact, score);
+        var aim = ForwardCrateAim(player);
+        var dots = new List<Vector2>();
+        items.Preview(player, aim, platforms.Active, enemy, dots);
+        Check(dots.Count > 0 && !decoy.Gone && player.HasCrate && items.Projectiles.Count == 0,
+            "Aiming draws a trajectory without consuming the crate or breaking the fake platform.");
+        items.Tick(Step, 3.2f, new RunInput { Throw = true, Aim = aim }, player, platforms, enemy, Silent, IgnoreImpact, score);
         Check(!player.HasCrate && items.Projectiles.Count == 1, "Mouse aim throws a held crate.");
         for (int i = 0; i < 46; i++)
             items.Tick(Step, 3.2f + i * Step, default, player, platforms, enemy, Silent, IgnoreImpact, score);
@@ -340,6 +365,22 @@ public static class GameplayChecks
             "A thrown crate reveals a fake and stays physical while in flight.");
         Check(float.IsPositiveInfinity(PixelSurvival.Collision.SegmentHit(new Vector2(1, 4), new Vector2(10, 4), new Rect(3, 8, 2, 1), 0)),
             "Swept projectile rejects a missed target.");
+        var wallItems = new ItemSystem();
+        var wallPlayer = new Player(Surface(640, 500)) { HasCrate = true };
+        platforms.Active.Clear();
+        var wallAim = new Vector2(GameTuning.ArenaSize, wallPlayer.Feet - 23);
+        float wallX = GameTuning.ArenaSize - GameTuning.Wall - ItemSystem.CrateRadius;
+        var wallLanding = wallItems.Preview(wallPlayer, wallAim, platforms.Active, enemy, dots);
+        Check(!wallLanding.HasValue && dots[dots.Count - 1].x == wallX,
+            "The guide stops at the wall without a landing marker.");
+        int breaks = 0;
+        for (int i = 0; i < 120; i++)
+        {
+            var input = new RunInput { Throw = i == 0, Aim = wallAim };
+            wallItems.Tick(Step, 1 + i * Step, input, wallPlayer, platforms, enemy, Silent,
+                (point, _) => { if (point.x == wallX) breaks++; }, score);
+        }
+        Check(wallItems.Projectiles.Count == 0 && breaks == 1, "The crate breaks at the wall instead of rebounding.");
     }
 
     static void CratePersistsAndFalls()
@@ -363,7 +404,7 @@ public static class GameplayChecks
             time += Step;
         }
 
-        Tick(new RunInput { Throw = true, AimX = 690 });
+        Tick(new RunInput { Throw = true, Aim = ForwardCrateAim(player) });
         for (int i = 0; i < 175 && items.Pickup == null; i++) Tick(default);
         Check(items.Pickup?.Support == upper && items.Projectiles.Count == 0 &&
             Mathf.Abs(items.Pickup.Position.y + ItemSystem.CrateRadius - upper.Y) < .01f,
@@ -384,6 +425,13 @@ public static class GameplayChecks
         player.Feet = lower.Y;
         Tick(new RunInput { Interact = true });
         Check(player.HasCrate && items.Pickup == null, "The box can be picked up again after landing.");
+    }
+
+    static Vector2 ForwardCrateAim(Player player)
+    {
+        float time = GameTuning.CrateAimSeconds;
+        return ItemSystem.HandPosition(player, 1) +
+            new Vector2(560, -195 + GameTuning.CrateGravity * (time + Step) * .5f) * time;
     }
 
     static void CrateLandingKeepsContactPoint()
