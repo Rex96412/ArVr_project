@@ -38,7 +38,7 @@ namespace PixelSurvival
             Label("Find your", 754, 98, 340, 53, 48, Pale, false, true);
             Label("next foothold.", 754, 149, 356, 56, 48, Pale, false, true);
             Label("Keep moving as the platforms shift.", 757, 223, 351, 20, 18, Muted, false);
-            Label("Watch for Doro at 600 points.", 757, 247, 351, 20, 18, Muted, false);
+            Label($"Doro arrives at {GameTuning.DoroScore} points.", 757, 247, 351, 20, 18, Muted, false);
 
             draw.Fill(756, 294, 356, 229, Panel);
             draw.Outline(new Rect(756, 294, 356, 229), Edge);

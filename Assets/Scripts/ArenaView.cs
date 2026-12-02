@@ -109,7 +109,10 @@ namespace PixelSurvival
             bool warning = p.Remaining < GameTuning.RelayWarning && p.Kind == PlatformKind.Relay;
             if (warning && Mathf.Floor(clock * 10) % 2 == 0) top = Hex(0xEAB06E);
             draw.Fill(left, y + 3, w, 15 + shake, Hex(0x130C20));
-            draw.Fill(left + 2, y + 3 + shake, w - 4, 10, Color.Lerp(Panel, top, .25f));
+            Color bodyTint = p.SpellTint switch {
+                1 => Hex(0xD78BFF), 2 => Hex(0xFFAE77), 3 => Hex(0x84B2FF), _ => top
+            };
+            draw.Fill(left + 2, y + 3 + shake, w - 4, 10, Color.Lerp(Panel, bodyTint, p.SpellTint == 0 ? .25f : .63f));
             draw.Fill(left + 1, y, w - 2, 3, top);
             for (float x = left + 8; x < right - 5; x += 15)
             {
@@ -145,6 +148,7 @@ namespace PixelSurvival
             {
                 draw.Fill(left + 3, y + 3, 4, 8, top);
                 draw.Fill(right - 7, y + 3, 4, 8, top);
+                if (p.SpellTint != 0) draw.Fill(left + 11, y + 11, w - 22, 2, bodyTint);
                 float life = Mathf.Clamp01(p.Remaining / GameTuning.RelayLifetime);
                 if (warning) draw.Fill(left + 7, y + 14, Mathf.Max(0, (w - 14) * life * 3), 2, top);
             }

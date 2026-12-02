@@ -56,7 +56,7 @@ namespace PixelSurvival
         public void Tick(float dt, RunInput input)
         {
             if (End != EndReason.None) return;
-            Boss.CheckScore(Score, Player, Platforms);
+            Boss.CheckScore(Score, Player);
             if (Boss.FreezesWorld)
             {
                 Boss.Tick(dt, Player, Platforms);

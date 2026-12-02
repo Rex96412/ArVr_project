@@ -11,6 +11,8 @@ namespace PixelSurvival
         public PlatformKind Kind;
         public float X, Y, Width, BaseWidth, PreviousX, PreviousWidth, Speed, Age, Life;
         float kindStart;
+        public int SpellTint { get; private set; }
+        public void TintBySpell(int round) => SpellTint = round;
         public float Destination, Collapse = -1;
         public int Direction;
         public bool Anchored, Gone;

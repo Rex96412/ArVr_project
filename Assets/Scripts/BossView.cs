@@ -7,7 +7,7 @@ namespace PixelSurvival
     {
         static readonly Color Violet = Hex(0xDA9BFF), Electric = Hex(0xA777FC);
         readonly PixelDraw draw;
-        readonly Texture2D shipAtlas, cowAtlas, doroAtlas, dragonLaughAtlas;
+        readonly Texture2D shipAtlas, cowAtlas, doroAtlas, doroHoverAtlas, dragonLaughAtlas;
 
         public BossView(PixelDraw draw)
         {
@@ -15,6 +15,7 @@ namespace PixelSurvival
             shipAtlas = LoadAtlas("BossAtlas");
             cowAtlas = LoadAtlas("CowAtlas");
             doroAtlas = LoadAtlas("DoroAtlas");
+            doroHoverAtlas = LoadAtlas("DoroHoverAtlas");
             dragonLaughAtlas = LoadAtlas("DragonLaughAtlas");
         }
 
@@ -27,12 +28,12 @@ namespace PixelSurvival
 
         public void Draw(BossEncounter boss, bool debug)
         {
-            if (boss.Stage == BossStage.PlatformSpell)
+            if (boss.Stage == BossStage.PlatformSpell && boss.FreezesWorld)
             {
                 draw.Fill(23, 78, 674, 610, Fade(Hex(0x36215E), .21f));
                 draw.Outline(new Rect(24, 80, 672, 608), Fade(Electric, .43f), 3);
-                if (boss.SpellProgress > 0) Spell(boss);
             }
+            if (boss.ShowingSpell) Spell(boss);
 
             if (boss.ShowShip)
             {
@@ -50,8 +51,8 @@ namespace PixelSurvival
                     draw.Spark(p.x - 31, p.y + 18, 6 + (int)(boss.PoundShake * 6), Fade(Gold, boss.PoundShake));
             }
 
-            if (boss.Cow.Visible) DrawPursuer(boss.Cow, false, debug);
-            if (boss.Doro.Visible) DrawPursuer(boss.Doro, true, debug);
+            if (boss.Cow.Visible) DrawCow(boss.Cow, debug);
+            if (boss.Doro.Visible) DrawDoro(boss.Doro, debug);
         }
 
         public void DrawPlayerLaugh(Player player, float progress)
@@ -66,11 +67,14 @@ namespace PixelSurvival
         public void Banner(BossEncounter boss)
         {
             string title = boss.Stage switch {
-                BossStage.PlatformSpell => boss.SpellLanded ? "SPECIAL PLATFORMS UNLOCKED" : "TIME STOP  /  PLATFORM SPELL",
+                BossStage.PlatformSpell when boss.ShipRow == 2 => "UFO BOSS  /  DEPARTING",
+                BossStage.PlatformSpell when boss.ShowingSpell => $"PLATFORM SPELL  {Mathf.Clamp(boss.SpellsCompleted + (boss.SpellLanded ? 0 : 1), 1, boss.SpellCount)}/{boss.SpellCount}",
+                BossStage.PlatformSpell => "UFO BOSS  /  PLATFORM SPELLS",
                 BossStage.Summoning => "UFO BOSS  /  SUMMONING",
                 BossStage.Retaliation => boss.BeamsUnlocked ? "LASER ROBOTS ACTIVATED" : "UFO BOSS  /  RETALIATION",
                 BossStage.Pursuit => boss.Cow.FallingIntoVoid ? "NIU LAI  /  MISSED THE LANDING" : "NIU LAI  /  DODGE THE POUNCE",
-                BossStage.DoroPursuit => boss.Doro.FallingIntoVoid ? "DORO  /  MISSED THE LANDING" : "DORO  /  DODGE THE POUNCE",
+                BossStage.DoroPursuit => boss.Doro.Motion is DoroMotion.Docking or DoroMotion.Cracking or DoroMotion.Falling or DoroMotion.Defeat
+                    ? "DORO  /  PLATFORM FAILING" : "DORO  /  DODGE THE DASH",
                 _ => null
             };
             if (title == null) return;
@@ -89,6 +93,7 @@ namespace PixelSurvival
             for (int i = 0; i < boss.Marked.Count; i++)
             {
                 Platform p = boss.Marked[i];
+                if (p.Gone) continue;
                 float flick = .63f + .27f * Mathf.Sin(boss.VisitTime * 28 + i);
                 float x = Mathf.Max(25, p.Left);
                 float right = Mathf.Min(695, p.Right);
@@ -119,7 +124,7 @@ namespace PixelSurvival
             }
         }
 
-        void DrawPursuer(PlatformPursuit pursuer, bool isDoro, bool debug)
+        void DrawCow(PlatformPursuit pursuer, bool debug)
         {
             if (pursuer.Motion == PursuitMotion.Warning)
             {
@@ -139,7 +144,7 @@ namespace PixelSurvival
                 }
             }
 
-            var animation = isDoro ? DoroFrame(pursuer) : pursuer.Motion switch {
+            var animation = pursuer.Motion switch {
                 PursuitMotion.Arriving => (0, Frame(pursuer.Progress, 6)),
                 PursuitMotion.Ready => (1, (int)(pursuer.Age * 13) % 6),
                 PursuitMotion.Following => (3, Frame(pursuer.Progress, 6)),
@@ -153,27 +158,81 @@ namespace PixelSurvival
             };
             float x = Mathf.Round(pursuer.Feet.x);
             float y = Mathf.Round(pursuer.Feet.y);
-            float size = isDoro ? 79 : 92;
-            if (isDoro && pursuer.Motion == PursuitMotion.Arriving)
-                y -= Mathf.Round(Mathf.Max(0, Mathf.Sin(pursuer.Progress * Mathf.PI * 2)) * 15);
-            draw.Frame(isDoro ? doroAtlas : cowAtlas, animation.Item2, animation.Item1, isDoro ? 4 : 5,
+            const float size = 92;
+            draw.Frame(cowAtlas, animation.Item2, animation.Item1, 5,
                 new Rect(x - size / 2, y - size + 4, size, size), pursuer.Facing < 0);
             if (debug)
                 draw.Outline(pursuer.Body, pursuer.Motion == PursuitMotion.Attacking ? Danger : Violet, 2);
         }
 
-        static (int, int) DoroFrame(PlatformPursuit pursuer) => pursuer.Motion switch {
-            PursuitMotion.Arriving => (0, Frame(pursuer.Progress, 6)),
-            PursuitMotion.Ready => (0, 5),
-            PursuitMotion.Warning when !pursuer.WarningLocked => (1, (int)(pursuer.Age * 18) % 6),
-            PursuitMotion.Warning => (2, 0),
-            PursuitMotion.Following or PursuitMotion.Attacking => (2, Frame(pursuer.Progress, 6)),
-            PursuitMotion.Miss => (3, Mathf.Min(1, (int)(pursuer.Progress * 2))),
-            PursuitMotion.Falling when !pursuer.FallingIntoVoid => (2, 4),
-            PursuitMotion.Falling => (3, pursuer.Progress < .24f ? 1 : 2),
-            PursuitMotion.Defeat => (3, 3 + Frame(pursuer.Progress, 3)),
-            _ => (0, 5)
-        };
+        void DrawDoro(DoroDash doro, bool debug)
+        {
+            if (doro.Motion == DoroMotion.Warning) DrawDashWarning(doro);
+            else if (doro.Motion == DoroMotion.Dashing)
+            {
+                Vector2 center = doro.Feet - Vector2.up * DoroDash.RideHeight;
+                Vector2 back = Vector2.Lerp(doro.RouteStart, doro.RouteEnd, Mathf.Max(0, doro.Progress - .16f));
+                for (int i = 1; i <= 5; i++)
+                {
+                    Vector2 p = Vector2.Lerp(back, center, i / 6f);
+                    int size = 3 + i;
+                    draw.Fill(Mathf.Round(p.x) - size / 2, Mathf.Round(p.y) - size / 2, size, size, Fade(Pink, i * .09f));
+                }
+            }
+
+            bool broken = doro.Motion is DoroMotion.Falling or DoroMotion.Defeat;
+            bool cracking = doro.Motion == DoroMotion.Cracking;
+            Vector2 basePoint = doro.PlatformPosition;
+            if (!broken || doro.ExplosionProgress < 1)
+            {
+                int frame = broken ? 3 + Frame(doro.ExplosionProgress, 3)
+                    : cracking ? Frame(doro.Progress, 3) : (int)(doro.Age * 9) % 6;
+                draw.Frame(doroHoverAtlas, frame, broken || cracking ? 1 : 0, 2,
+                    new Rect(Mathf.Round(basePoint.x) - 60, Mathf.Round(basePoint.y) - 43, 120, 120));
+            }
+
+            var pose = doro.Motion switch {
+                DoroMotion.Arriving => (0, Frame(doro.Progress, 6)),
+                DoroMotion.Repositioning or DoroMotion.Docking => (1, (int)(doro.Age * 12) % 6),
+                DoroMotion.Warning => (2, 0),
+                DoroMotion.Dashing => (2, 2 + Frame(doro.Progress, 3)),
+                DoroMotion.Cracking => (3, 0),
+                DoroMotion.Falling => (3, doro.Age < .13f ? 1 : 2),
+                DoroMotion.Defeat => (3, 3 + Frame(doro.Progress, 3)),
+                _ => (0, 5)
+            };
+            Vector2 foot = doro.Feet;
+            const float sizeDoro = 79;
+            draw.Frame(doroAtlas, pose.Item2, pose.Item1, 4,
+                new Rect(Mathf.Round(foot.x) - sizeDoro / 2, Mathf.Round(foot.y) - sizeDoro + 3, sizeDoro, sizeDoro),
+                doro.Facing < 0);
+            if (debug && doro.Motion == DoroMotion.Dashing)
+            {
+                float r = DoroDash.AttackRadius;
+                draw.Outline(new Rect(foot.x - r, foot.y - DoroDash.RideHeight - r, 2 * r, 2 * r), Danger);
+            }
+        }
+
+        void DrawDashWarning(DoroDash doro)
+        {
+            Vector2 start = doro.RouteStart, end = doro.RouteEnd;
+            Vector2 delta = end - start;
+            int count = Mathf.Max(1, Mathf.CeilToInt(delta.magnitude / 15));
+            Vector2 flank = new Vector2(-delta.y, delta.x).normalized * DoroDash.AttackRadius;
+            Color bright = doro.Progress >= .72f ? Danger : Pink;
+            for (int i = 0; i <= count; i++)
+            {
+                Vector2 p = Vector2.Lerp(start, end, i / (float)count);
+                float x = Mathf.Round(p.x), y = Mathf.Round(p.y);
+                draw.Fill(x - 4, y - 4, 8, 8, Fade(Ink, .77f));
+                draw.Fill(x - 2, y - 2, 4, 4, bright);
+                draw.Fill(Mathf.Round(p.x + flank.x) - 1, Mathf.Round(p.y + flank.y) - 1, 3, 3, Fade(bright, .63f));
+                draw.Fill(Mathf.Round(p.x - flank.x) - 1, Mathf.Round(p.y - flank.y) - 1, 3, 3, Fade(bright, .63f));
+            }
+            draw.Outline(new Rect(end.x - 9, end.y - 9, 18, 18), bright, 2);
+            draw.Fill(start.x - 21, start.y - 36, 42, 5, Ink);
+            draw.Fill(start.x - 20, start.y - 35, 40 * doro.Progress, 3, bright);
+        }
 
         static int Frame(float progress, int count) => Mathf.Min(count - 1, (int)(progress * count));
     }

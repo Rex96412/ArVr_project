@@ -35,10 +35,11 @@ public static class GameplayChecks
         BossSnapAndRetaliation();
         BossLaughHasThreeBeats();
         DoroMilestoneAndLaserGrace();
+        DoroDashLocksAndClearsDrop();
 #if UNITY_EDITOR
-        Debug.Log("Pixel Survival: seventeen gameplay check groups passed.");
+        Debug.Log("Pixel Survival: eighteen gameplay check groups passed.");
 #else
-        Console.WriteLine("Pixel Survival: seventeen gameplay check groups passed.");
+        Console.WriteLine("Pixel Survival: eighteen gameplay check groups passed.");
 #endif
     }
 
@@ -345,37 +346,65 @@ public static class GameplayChecks
 
     static void BossScoreAndFreeze()
     {
-        var world = new RunWorld(18, Silent);
-        // Hold a neutral support while the regular score timer crosses both thresholds.
-        var footing = Surface(345, 570);
-        footing.Kind = PlatformKind.Normal;
-        world.Player.X = footing.X;
-        world.Player.Feet = footing.Y;
-        world.Player.Ground = footing;
-        for (int i = 0; i < 120 * 20 && !world.Boss.FreezesWorld; i++)
+        var waveCounts = new HashSet<int>();
+        RunWorld world = null;
+        for (int seed = 1; seed <= 8; seed++)
         {
-            Check(!world.Platforms.SpecialsUnlocked, "Special platforms are initially locked.");
-            foreach (var p in world.Platforms.Active)
-                Check(p.Kind is PlatformKind.Normal or PlatformKind.Relay, "Only regular platforms spawn before the boss spell.");
-            world.Tick(Step, default);
+            var cues = new List<SoundCue>();
+            world = new RunWorld(seed, cues.Add);
+            var footing = Surface(345, 570);
+            footing.Kind = PlatformKind.Normal;
+            world.Player.X = footing.X;
+            world.Player.Feet = footing.Y;
+            world.Player.Ground = footing;
+
+            for (int i = 0; i < 120 * 20 && world.Boss.Stage == BossStage.Waiting; i++)
+            {
+                Check(!world.Platforms.SpecialsUnlocked, "Special platforms are initially locked.");
+                foreach (var p in world.Platforms.Active)
+                    Check(p.Kind is PlatformKind.Normal or PlatformKind.Relay, "Only regular platforms spawn before the first spell.");
+                world.Tick(Step, default);
+            }
+            Check(world.Score == GameTuning.BossSpellScore && world.Boss.Stage == BossStage.PlatformSpell,
+                "The first UFO starts at exactly 200 by survival score.");
+
+            int visits = 0, freezeSteps = 0, observedSpells = 0;
+            float beganAt = world.Time;
+            for (; visits < 120 * (GameTuning.BossFirstVisitSeconds + 2) && world.Boss.Stage == BossStage.PlatformSpell; visits++)
+            {
+                bool frozen = world.Boss.FreezesWorld;
+                float time = world.Time, x = world.Player.X, clock = world.Player.AnimationClock;
+                world.Tick(Step, frozen ? new RunInput { Jump = true, Move = 1 } : default);
+                if (frozen)
+                {
+                    freezeSteps++;
+                    Check(world.Time == time && world.Player.X == x && world.Player.AnimationClock == clock,
+                        "A spell's brief impact stop freezes gameplay and ignores input.");
+                }
+                if (world.Boss.SpellsCompleted == observedSpells) continue;
+                observedSpells = world.Boss.SpellsCompleted;
+                Check(world.Boss.Marked.Count > 0, "Each wave changes an available platform.");
+                foreach (var p in world.Boss.Marked)
+                    Check(p.Kind is PlatformKind.Bounce or PlatformKind.Grow or PlatformKind.Crumble ||
+                        (p.Kind == PlatformKind.Relay && p.SpellTint == observedSpells), "Every selected surface changes type or tint.");
+                Check(world.Platforms.SpecialsUnlocked && footing.Kind == PlatformKind.Normal,
+                    "The first wave unlocks specials and the player's current support stays safe.");
+            }
+            waveCounts.Add(observedSpells);
+            Check(world.Boss.Stage == BossStage.BetweenVisits && Mathf.Abs(visits * Step - GameTuning.BossFirstVisitSeconds) < .035f &&
+                Mathf.Abs(world.Time - beganAt - (visits - freezeSteps) * Step) < .035f &&
+                observedSpells == world.Boss.SpellCount && freezeSteps > 0,
+                "The first visit matches its configured duration, with gameplay between all spell impacts.");
+            Check(cues.FindAll(cue => cue == SoundCue.BossCast).Count == observedSpells &&
+                cues.FindAll(cue => cue == SoundCue.BossLaugh).Count == 1 &&
+                cues.LastIndexOf(SoundCue.BossLaugh) > cues.LastIndexOf(SoundCue.BossSeal),
+                "Each cast has one cue, then the ship laughs after the final spell.");
         }
-        Check(world.Score == GameTuning.BossSpellScore && world.Boss.FreezesWorld, "The first UFO starts at exactly 200 by survival score.");
-        Check(world.Boss.Marked.Count >= 2, "The spell highlights multiple ordinary platforms.");
-        var marked = new List<Platform>(world.Boss.Marked);
-        float time = world.Time, age = footing.Age;
-        for (int i = 0; i < 120 * (GameTuning.BossVisitSeconds + 1) && world.Boss.FreezesWorld; i++)
-        {
-            world.Tick(Step, new RunInput { Jump = true, Move = 1 });
-            Check(world.Time == time && world.Score == GameTuning.BossSpellScore && world.Player.X == footing.X
-                && world.Player.Ground == footing && footing.Age == age, "The first cinematic freezes gameplay state and discards movement.");
-        }
-        Check(world.Boss.Stage == BossStage.BetweenVisits && world.Platforms.SpecialsUnlocked && footing.Kind == PlatformKind.Normal,
-            "The UFO leaves, unlocks specials and preserves the player's platform.");
-        foreach (var p in marked)
-            Check(p.Kind is PlatformKind.Bounce or PlatformKind.Grow or PlatformKind.Crumble, "Every marked platform transforms.");
-        for (int i = 0; i < 120 * 21 && world.Boss.Stage == BossStage.BetweenVisits; i++) world.Tick(Step, default);
+        Check(waveCounts.SetEquals(new[] { 2, 3 }), "Both two- and three-wave visits occur across multiple seeds.");
+
+        for (int i = 0; i < 120 * 100 && world.Boss.Stage == BossStage.BetweenVisits; i++) world.Tick(Step, default);
         Check(world.Score == GameTuning.BossSummonScore && world.Boss.Stage == BossStage.Summoning,
-            "The UFO returns on crossing 400 points.");
+            "The UFO returns at 1000 points to summon the cow.");
         float secondTime = world.Time;
         for (int i = 0; i < 120 * (GameTuning.BossVisitSeconds + 1) && world.Boss.Stage == BossStage.Summoning; i++)
         {
@@ -503,7 +532,7 @@ public static class GameplayChecks
         world.Player.Feet = footing.Y;
         bool defeatFinished = false, robotWarned = false, playerLaughFinished = false;
         int snapCount = 0, poundCount = 0, laughCount = 0, playerLaughCount = 0;
-        for (int i = 0; i < 120 * 70 && !(robotWarned && world.Boss.Stage == BossStage.AwaitingDoro); i++)
+        for (int i = 0; i < 120 * 120 && !(robotWarned && world.Boss.Stage == BossStage.AwaitingDoro); i++)
         {
             cues.Clear();
             bool hadCow = world.Boss.Cow.Visible;
@@ -597,35 +626,35 @@ public static class GameplayChecks
         world.Player.Feet = footing.Y;
         bool arrived = false, warned = false, attacked = false, fell = false, defeated = false;
         bool lasersResumed = false;
-        var lastMotion = PursuitMotion.Hidden;
-        for (int i = 0; i < 120 * 100 && !lasersResumed; i++)
+        var lastMotion = DoroMotion.Hidden;
+        for (int i = 0; i < 120 * 195 && !lasersResumed; i++)
         {
             var previousEnemy = world.Enemies.Active;
             world.Player.Invulnerability = 2;
             world.Tick(Step, default);
             var doro = world.Boss.Doro;
-            if (world.Score < GameTuning.DoroScore) Check(!doro.Visible, "Doro stays hidden before 600 points.");
+            if (world.Score < GameTuning.DoroScore) Check(!doro.Visible, "Doro stays hidden before 1800 points.");
             if (doro.Visible)
             {
                 Check(world.Boss.Stage == BossStage.DoroPursuit && !world.Boss.Cow.Visible,
                     "Only one pursuer appears at a time.");
                 Check(previousEnemy != null || world.Enemies.Active == null, "Doro delays new lasers without canceling an existing warning or beam.");
             }
-            if (!arrived && doro.Motion == PursuitMotion.Arriving)
+            if (!arrived && doro.Motion == DoroMotion.Arriving)
             {
                 arrived = true;
                 Check(world.Score == GameTuning.DoroScore && world.Boss.BeamsUnlocked,
-                    "Doro enters at 600 points after the UFO retaliation.");
+                    "Doro enters at 1800 points after the UFO retaliation.");
             }
-            warned |= doro.Motion == PursuitMotion.Warning && doro.WarningLocked;
-            attacked |= doro.Motion == PursuitMotion.Attacking;
-            fell |= doro.Motion == PursuitMotion.Falling;
-            if (lastMotion == PursuitMotion.Defeat && doro.Motion == PursuitMotion.Hidden)
+            warned |= doro.Motion == DoroMotion.Warning;
+            attacked |= doro.Motion == DoroMotion.Dashing;
+            fell |= doro.Motion == DoroMotion.Falling;
+            if (lastMotion == DoroMotion.Defeat && doro.Motion == DoroMotion.Hidden)
             {
                 defeated = true;
                 Check(world.Boss.Stage == BossStage.Cleared && doro.Attacks == doro.AttackLimit &&
                     doro.Attacks >= GameTuning.MinPursuitAttacks && doro.Attacks <= GameTuning.MaxPursuitAttacks,
-                    "Doro finishes the shared attack budget, falls and leaves permanently.");
+                    "Doro finishes its dash budget, falls and leaves permanently.");
             }
             if (defeated)
             {
@@ -636,6 +665,77 @@ public static class GameplayChecks
         }
         Check(arrived && warned && attacked && fell && defeated && lasersResumed,
             "Doro enters, warns, attacks, retires into the void and laser robots resume.");
+    }
+
+    static void DoroDashLocksAndClearsDrop()
+    {
+        for (int limit = 2; limit <= 5; limit++)
+        {
+            var platform = Surface(340, 606);
+            var platforms = new List<Platform> { platform };
+            var player = new Player(Surface(340, 515));
+            int hits = 0;
+            var doro = new DoroDash(Silent, IgnoreImpact, () => hits++);
+            doro.Summon(player, limit);
+            int warns = 0, hitsAtWarning = 0;
+            float warningSeconds = 0;
+            var lastMotion = DoroMotion.Hidden;
+            Vector2 fixedStart = default, fixedEnd = default;
+            bool inserted = false, fellAfterExplosion = false, finished = false;
+
+            for (int i = 0; i < 120 * 35 && !finished; i++)
+            {
+                if (doro.Motion == DoroMotion.Warning)
+                {
+                    if (lastMotion != DoroMotion.Warning)
+                    {
+                        warns++;
+                        hitsAtWarning = hits;
+                        warningSeconds = 0;
+                        fixedStart = doro.RouteStart;
+                        fixedEnd = doro.RouteEnd;
+                        if (warns == 1)
+                        {
+                            Check(Mathf.Abs(fixedEnd.x - fixedStart.x) > 100 && Mathf.Abs(fixedEnd.y - fixedStart.y) > 25,
+                                "Doro supports a diagonal dash.");
+                            Vector2 intercept = Vector2.Lerp(fixedStart, fixedEnd, .55f);
+                            player.X = intercept.x;
+                            player.Feet = intercept.y + Player.Height * .5f;
+                        }
+                    }
+                    warningSeconds += Step;
+                    Check(doro.RouteStart == fixedStart && doro.RouteEnd == fixedEnd && hits == hitsAtWarning,
+                        "A warning stays fixed and cannot cause damage.");
+                }
+                if (doro.Motion == DoroMotion.Dashing)
+                {
+                    Check(warningSeconds + .01f >= GameTuning.DoroDashWarning, "Every dash has a full warning window.");
+                    Vector2 traveled = doro.Feet - Vector2.up * DoroDash.RideHeight - fixedStart;
+                    Vector2 line = fixedEnd - fixedStart;
+                    Check(Mathf.Abs(traveled.x * line.y - traveled.y * line.x) < .055f * line.magnitude &&
+                        doro.Feet == doro.PlatformPosition, "Doro follows exactly the marked straight line while supported by the platform.");
+                    Check(hits <= hitsAtWarning + 1, "A dash can only hit once.");
+                }
+                if (doro.Motion == DoroMotion.Cracking && !inserted)
+                {
+                    platforms.Add(Surface(doro.PlatformPosition.x, 635));
+                    inserted = true;
+                }
+                if (doro.Motion == DoroMotion.Falling)
+                {
+                    fellAfterExplosion = true;
+                    foreach (var p in platforms)
+                        Check(doro.PlatformPosition.y >= p.Y + GameTuning.DoroDropClearance - .01f,
+                            "The platform explodes below all live platforms, even a platform introduced during cracking.");
+                    Check(doro.Feet.x == doro.PlatformPosition.x && doro.Feet.y >= doro.PlatformPosition.y,
+                        "Doro falls straight into the void from the explosion site.");
+                }
+                lastMotion = doro.Motion;
+                finished = doro.Tick(Step, player, platforms);
+            }
+            Check(finished && warns == limit && doro.Attacks == limit && hits > 0 && fellAfterExplosion && !doro.Visible,
+                "Doro completes the selected two-to-five dashes, explodes and falls out of play.");
+        }
     }
 
     static Platform Surface(float x, float y) => new Platform {

@@ -9,8 +9,11 @@ namespace PixelSurvival
 
     public sealed class BossEncounter
     {
-        const float Entrance = .85f, CastStart = 1.02f, CastHit = 1.94f, LaughStart = 2.38f, ExitStart = 3.16f;
+        const float Entrance = .85f, ExitStart = 3.16f;
+        const float CastOpening = 1.52f, CastWindup = .92f, CastAfterglow = .83f;
+        const float LaughStart = GameTuning.BossFirstVisitSeconds - 2.65f;
         const float LaughCue = LaughStart + 3 / 6.5f;
+        const float FirstExit = GameTuning.BossFirstVisitSeconds - 1.06f;
         const float SummonSnapStart = 1.40f, RetaliationSnapStart = 2.20f, SnapFrameSeconds = .17f;
         const float PoundStart = 1.02f, PoundFrameSeconds = .185f;
         const float RetaliationExit = 3.35f;
@@ -21,12 +24,16 @@ namespace PixelSurvival
         readonly Action<Vector2, int> burst;
         public BossStage Stage { get; private set; }
         public float VisitTime { get; private set; }
-        public bool SpellLanded { get; private set; }
+        int waveIndex;
+        public int SpellCount { get; private set; }
+        public int SpellsCompleted { get; private set; }
+        public bool ShowingSpell => Stage == BossStage.PlatformSpell && waveIndex < SpellCount && CastTime >= 0;
+        public bool SpellLanded => ShowingSpell && CastTime >= CastWindup;
         public PlatformPursuit Cow { get; }
-        public PlatformPursuit Doro { get; }
+        public DoroDash Doro { get; }
         public bool PlayerLaughing => Stage == BossStage.PlayerLaugh;
         public float PlayerLaughProgress => Mathf.Clamp01(VisitTime / GameTuning.PlayerLaughSeconds);
-        public bool FreezesWorld => Stage == BossStage.PlatformSpell || PlayerLaughing;
+        public bool FreezesWorld => PlayerLaughing || (SpellLanded && CastTime < CastWindup + GameTuning.BossCastHitStop);
         public bool ShowShip => Stage is BossStage.PlatformSpell or BossStage.Summoning or BossStage.Retaliation;
         public bool ShowBanner => ShowShip || Stage is BossStage.Pursuit or BossStage.DoroPursuit;
         public bool BeamsUnlocked { get; private set; }
@@ -40,11 +47,13 @@ namespace PixelSurvival
                 ImpactStrength(PoundStart + 4 * PoundFrameSeconds, .19f))
             : 0;
         public IReadOnlyList<Platform> Marked => marked;
-        public float SpellProgress => Mathf.InverseLerp(CastStart, CastHit, VisitTime);
-        public float SpellBurstProgress => Mathf.InverseLerp(CastHit, CastHit + .83f, VisitTime);
+        float NextCastAt => Mathf.Lerp(CastOpening, LaughStart - 2.47f, waveIndex / (float)Mathf.Max(1, SpellCount - 1));
+        float CastTime => VisitTime - NextCastAt;
+        public float SpellProgress => Mathf.InverseLerp(0, CastWindup, CastTime);
+        public float SpellBurstProgress => Mathf.InverseLerp(CastWindup, CastWindup + CastAfterglow, CastTime);
         public int ShipRow => Stage switch {
             BossStage.PlatformSpell when VisitTime >= LaughStart => 2,
-            BossStage.PlatformSpell when VisitTime >= CastStart => 1,
+            BossStage.PlatformSpell when ShowingSpell => 1,
             BossStage.Summoning when DuringStrip(SummonSnapStart, SnapFrameSeconds) => 3,
             BossStage.Retaliation when DuringStrip(RetaliationSnapStart, SnapFrameSeconds) => 3,
             BossStage.Retaliation when DuringStrip(PoundStart, PoundFrameSeconds) => 4,
@@ -52,21 +61,30 @@ namespace PixelSurvival
         };
         public int ShipFrame => ShipRow switch {
             0 => (int)(VisitTime * 6) % 6,
-            1 => Mathf.Min(5, (int)((VisitTime - CastStart) * 4.4f)),
+            1 => Mathf.Min(5, (int)(CastTime * 4.4f)),
             2 => Mathf.Min(5, (int)((VisitTime - LaughStart) * 6.5f)),
             3 => Mathf.Min(5, (int)((VisitTime - (Stage == BossStage.Summoning ? SummonSnapStart : RetaliationSnapStart)) / SnapFrameSeconds)),
             _ => Mathf.Min(5, (int)((VisitTime - PoundStart) / PoundFrameSeconds))
         };
-        float EndTime => Stage == BossStage.Retaliation ? GameTuning.BossRetaliationSeconds : GameTuning.BossVisitSeconds;
+        float EndTime => Stage switch {
+            BossStage.PlatformSpell => GameTuning.BossFirstVisitSeconds,
+            BossStage.Retaliation => GameTuning.BossRetaliationSeconds,
+            _ => GameTuning.BossVisitSeconds
+        };
         public Vector2 ShipPosition
         {
             get
             {
-                float leave = Stage == BossStage.Retaliation ? RetaliationExit : ExitStart;
+                float leave = Stage switch {
+                    BossStage.PlatformSpell => FirstExit,
+                    BossStage.Retaliation => RetaliationExit,
+                    _ => ExitStart
+                };
                 float x = VisitTime < Entrance ? Mathf.SmoothStep(-90, 356, VisitTime / Entrance)
                     : VisitTime > leave ? Mathf.SmoothStep(356, 815, (VisitTime - leave) / (EndTime - leave)) : 356;
                 float shake = Mathf.Round(Mathf.Sin(VisitTime * 94) * 6 * PoundShake);
-                return new Vector2(x + shake, 203 + Mathf.Round(4 * Mathf.Sin(VisitTime * 3.6f)));
+                float height = Stage == BossStage.PlatformSpell ? 174 : 203;
+                return new Vector2(x + shake, height + Mathf.Round(4 * Mathf.Sin(VisitTime * 3.6f)));
             }
         }
 
@@ -80,25 +98,17 @@ namespace PixelSurvival
             this.play = play;
             this.burst = burst;
             Cow = new PlatformPursuit(play, burst, damage);
-            Doro = new PlatformPursuit(play, burst, damage, halfWidth: 26, height: 37);
+            Doro = new DoroDash(play, burst, damage);
         }
 
-        public void CheckScore(int score, Player player, PlatformManager platforms)
+        public void CheckScore(int score, Player player)
         {
             if (Stage == BossStage.Waiting && score >= GameTuning.BossSpellScore)
             {
                 Stage = BossStage.PlatformSpell;
                 VisitTime = 0;
-                foreach (var platform in platforms.Active)
-                {
-                    if (platform.Gone || platform.Kind != PlatformKind.Normal || platform == player.Ground ||
-                        platform.Remaining < 2f || platform.X < 75 || platform.X > 645) continue;
-                    // Reserve the landing under an airborne player as well as their current platform.
-                    if (player.Ground == null && player.X + Player.HalfWidth > platform.Left &&
-                        player.X - Player.HalfWidth < platform.Right && platform.Y >= player.Feet) continue;
-                    marked.Add(platform);
-                    if (marked.Count == SpellKinds.Length) break;
-                }
+                SpellCount = random.Next(GameTuning.BossMinSpells, GameTuning.BossMaxSpells + 1);
+                SpellsCompleted = waveIndex = 0;
                 play(SoundCue.BossEnter);
             }
             else if (Stage == BossStage.BetweenVisits && score >= GameTuning.BossSummonScore)
@@ -110,7 +120,7 @@ namespace PixelSurvival
             else if (Stage == BossStage.AwaitingDoro && score >= GameTuning.DoroScore)
             {
                 Stage = BossStage.DoroPursuit;
-                Doro.Summon(player, platforms.Active, random.Next(GameTuning.MinPursuitAttacks, GameTuning.MaxPursuitAttacks + 1));
+                Doro.Summon(player, random.Next(GameTuning.MinPursuitAttacks, GameTuning.MaxPursuitAttacks + 1));
             }
         }
 
@@ -136,19 +146,7 @@ namespace PixelSurvival
                 switch (Stage)
                 {
                     case BossStage.PlatformSpell:
-                        if (Reached(previous, CastStart)) play(SoundCue.BossCast);
-                        if (Reached(previous, CastHit))
-                        {
-                            for (int i = 0; i < marked.Count; i++)
-                            {
-                                var p = marked[i];
-                                p.Morph(SpellKinds[i]);
-                                burst(new Vector2(p.X, p.Y), 4);
-                            }
-                            platforms.UnlockSpecials();
-                            SpellLanded = true;
-                            play(SoundCue.BossSeal);
-                        }
+                        UpdateSpells(previous, player, platforms);
                         if (Reached(previous, LaughCue)) play(SoundCue.BossLaugh);
                         break;
                     case BossStage.Summoning:
@@ -185,6 +183,76 @@ namespace PixelSurvival
             }
             if (Stage == BossStage.DoroPursuit && Doro.Tick(dt, player, platforms.Active))
                 Stage = BossStage.Cleared;
+        }
+
+        void UpdateSpells(float previous, Player player, PlatformManager platforms)
+        {
+            if (waveIndex >= SpellCount) return;
+            float startAt = NextCastAt;
+            if (Reached(previous, startAt))
+            {
+                SelectSpellTargets(player, platforms, 1.25f);
+                play(SoundCue.BossCast);
+            }
+            if (Reached(previous, startAt + CastWindup))
+            {
+                marked.RemoveAll(p => !CanMark(p, player, .2f));
+                if (marked.Count == 0) SelectSpellTargets(player, platforms, .2f);
+                for (int i = 0; i < marked.Count; i++)
+                {
+                    Platform p = marked[i];
+                    if (p.Kind == PlatformKind.Relay) p.TintBySpell(waveIndex + 1);
+                    else
+                    {
+                        int style = (i + waveIndex) % SpellKinds.Length;
+                        if (p.Kind == SpellKinds[style]) style = (style + 1) % SpellKinds.Length;
+                        p.Morph(SpellKinds[style]);
+                    }
+                    burst(new Vector2(p.X, p.Y), 4);
+                }
+                if (SpellsCompleted == 0) platforms.UnlockSpecials();
+                SpellsCompleted++;
+                play(SoundCue.BossSeal);
+            }
+            if (VisitTime >= startAt + CastWindup + CastAfterglow)
+            {
+                marked.Clear();
+                waveIndex++;
+            }
+        }
+
+        void SelectSpellTargets(Player player, PlatformManager platforms, float minimumLife)
+        {
+            marked.Clear();
+            foreach (var p in platforms.Active)
+            {
+                if (p.Kind == PlatformKind.Relay || !CanMark(p, player, minimumLife)) continue;
+                marked.Add(p);
+                if (marked.Count == SpellKinds.Length) return;
+            }
+            if (marked.Count > 0) return;
+
+            // Sparse waves can recolor a relay while preserving its footing and movement.
+            foreach (var p in platforms.Active)
+            {
+                if (p.Kind != PlatformKind.Relay || !CanMark(p, player, minimumLife)) continue;
+                marked.Add(p);
+                return;
+            }
+            foreach (var p in platforms.Active)
+            {
+                if (p.Kind != PlatformKind.Relay || p.Gone || p.Remaining < minimumLife || p.Right < 38 || p.Left > 682) continue;
+                marked.Add(p);
+                return;
+            }
+        }
+
+        static bool CanMark(Platform p, Player player, float minimumLife)
+        {
+            if (p.Gone || p.Crumbling || p == player.Ground || p.Remaining < minimumLife || p.X < 68 || p.X > 652)
+                return false;
+            return player.Ground != null || player.X + Player.HalfWidth <= p.Left ||
+                player.X - Player.HalfWidth >= p.Right || p.Y < player.Feet;
         }
     }
 
