@@ -43,7 +43,7 @@ namespace PixelSurvival
         }
     }
 
-    public enum BeamPhase { Enter, Charge, Fire, Retreat }
+    public enum BeamPhase { Enter, Charge, Fire, Recovery, Retreat }
 
     public sealed class BeamEnemy
     {
@@ -101,9 +101,16 @@ namespace PixelSurvival
                 case BeamPhase.Fire:
                     if (enemy.Timer <= 0)
                     {
+                        enemy.Phase = BeamPhase.Recovery;
+                        enemy.Timer = GameTuning.BeamRecovery;
+                        if (!enemy.PlayerTouchedBeam) onDodge?.Invoke();
+                    }
+                    break;
+                case BeamPhase.Recovery:
+                    if (enemy.Timer <= 0)
+                    {
                         enemy.Phase = BeamPhase.Retreat;
                         enemy.Timer = GameTuning.EnemyRetreat;
-                        if (!enemy.PlayerTouchedBeam) onDodge?.Invoke();
                     }
                     break;
                 case BeamPhase.Retreat:

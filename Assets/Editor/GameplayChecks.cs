@@ -125,6 +125,7 @@ public static class GameplayChecks
         enemy.Tick(Step, 1, new Difficulty(1), world.Player, () => { }, Silent);
         var items = new ItemSystem();
         var target = enemy.Active;
+        target.Phase = BeamPhase.Recovery;
         items.Projectiles.Add(new ThrownCrate {
             Position = target.Body.center, Velocity = Vector2.zero, CanInterrupt = true
         });
@@ -265,7 +266,9 @@ public static class GameplayChecks
         float time = GameTuning.FirstEnemy;
         manager.Tick(Step, time, new Difficulty(time), p, damage, Silent);
         bool warned = false, fired = false;
-        for (int i = 0; i < 390; i++)
+        int recoveryTicks = 0, hitsAtRecovery = 0;
+        float recoveryX = 0;
+        for (int i = 0; i < 720; i++)
         {
             time += Step;
             manager.Tick(Step, time, new Difficulty(time), p, damage, Silent);
@@ -279,7 +282,21 @@ public static class GameplayChecks
                 Check(warned, "The beam always warns before firing.");
                 fired = true;
             }
+            if (manager.Active?.Phase == BeamPhase.Recovery)
+            {
+                if (recoveryTicks == 0)
+                {
+                    Check(fired, "Recovery starts after firing.");
+                    recoveryX = manager.Active.Position;
+                    hitsAtRecovery = hits;
+                }
+                recoveryTicks++;
+                Check(manager.Active.Position == recoveryX && hits == hitsAtRecovery,
+                    "The robot stays still and the beam deals no damage during recovery.");
+            }
         }
+        Check(Mathf.Abs(recoveryTicks * Step - 2f) <= Step * 1.01f,
+            "The robot remains in recovery for two seconds.");
         Check(fired && hits > 0 && manager.Active == null, "Beam damages on its drawn band and leaves.");
     }
 

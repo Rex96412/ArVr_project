@@ -33,6 +33,7 @@ namespace PixelSurvival
         public const float EnemyEntry = .62f, EnemyRetreat = .45f;
         public const float FirstEvent = 36f, EventDuration = 9f, EventCooldownStart = 15f, EventCooldownEnd = 7.5f;
         public const float ChargeStart = 1.50f, ChargeEnd = .96f, BeamDuration = .40f;
+        public const float BeamRecovery = 2f;
         public const float CrateAimSeconds = .6f, CrateGravity = 1120f;
     }
 

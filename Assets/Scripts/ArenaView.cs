@@ -274,7 +274,12 @@ namespace PixelSurvival
             draw.Fill(x - 18, y - 11, 36, 22, Hex(0x6F3A64));
             draw.Fill(x - 13, y - 17, 26, 34, Hex(0x9E5582));
             draw.Fill(x - 10, y - 10, 20, 20, Hex(0x382344));
-            draw.Fill(x - 6, y - 6, 12, 12, enemy.Phase == BeamPhase.Fire ? Pale : Danger);
+            Color core = enemy.Phase switch {
+                BeamPhase.Fire => Pale,
+                BeamPhase.Recovery => Gold,
+                _ => Danger
+            };
+            draw.Fill(x - 6, y - 6, 12, 12, core);
             draw.Fill(x - 3, y - 3, 6, 6, Pale);
             if (debug) draw.Outline(enemy.Body, Danger);
         }
