@@ -32,9 +32,32 @@ public static class TestShortcutChecks
                 "A click next to a frame keeps the complete platform visible.");
         }
         Check(world.AddTestPlatform(new Vector2(360, 30)) == null, "Clicks on the HUD must not spawn a platform.");
-        for (int i = 0; i < 8; i++) world.AddTestPlatform(new Vector2(360, 500));
+        var manual = new System.Collections.Generic.List<Platform>();
+        int autoCount = world.Platforms.AutomaticCount;
+        for (int i = 0; i < 8; i++) manual.Add(world.AddTestPlatform(new Vector2(300 + i * 10, 500)));
+        int manualCount = 0;
+        foreach (Platform surface in world.Platforms.Active)
+            if (surface.Origin == PlatformOrigin.Manual && !surface.Gone) manualCount++;
+        Check(manualCount == 3 && world.Platforms.AutomaticCount == autoCount,
+            "Manual platforms have their own three-platform budget, separate from automatic platforms.");
+        for (int i = 0; i < manual.Count; i++)
+            Check(world.Platforms.Active.Contains(manual[i]) == (i >= 5) && manual[i].Gone == (i < 5),
+                "Keep exactly the three newest manual platforms, removing oldest first.");
+        Check(p.Gone && !world.Platforms.Active.Contains(p), "The removed support must be marked gone.");
+        player.Tick(GameTuning.Step, default, world.Platforms.Active);
+        Check(player.Ground != p, "A player standing on a replaced platform detaches safely.");
+        manual[6].Gone = true;
+        world.AddTestPlatform(new Vector2(360, 520));
+        Check(world.Platforms.Active.Contains(manual[5]) && !manual[5].Gone,
+            "An already destroyed manual platform frees a slot without evicting another live platform.");
         Check(world.Platforms.Active.Count > GameTuning.MaxLivePlatforms,
-            "Manual testing can add platforms even when the procedural platform budget is full.");
+            "The independent manual budget can coexist with automatic platforms above the automatic-only cap.");
+        var budget = new PlatformManager(new System.Random(42));
+        for (int i = 0; i < 3; i++) budget.AddTestPlatform(new Vector2(250 + i * 100, 670));
+        Check(budget.Active.Count == 8 && budget.AutomaticCount == 5, "Three manual platforms do not fill automatic slots.");
+        budget.Tick(0, .7f, new Difficulty(0), EventKind.None, _ => { });
+        Check(budget.NewRelay != null && budget.AutomaticCount == 6,
+            "Automatic generation continues even when combined visible count exceeds seven.");
         var ended = new RunWorld(42, _ => { });
         ended.Player.Health = 0;
         ended.Tick(GameTuning.Step, default);
@@ -43,7 +66,7 @@ public static class TestShortcutChecks
             "Test tools do not alter a finished run.");
         var fresh = new RunWorld(42, _ => { });
         Check(fresh.Score == 0 && fresh.Platforms.Active.Count == 5, "Restart clears test points and platforms.");
-        Debug.Log("Test shortcuts passed: score encounters, instant placement, collision, bounds, manual budget override and restart.");
+        Debug.Log("Test shortcuts passed: score encounters, instant placement, collision, bounds, three-platform FIFO, independent automatic budget and restart.");
     }
 
     static void Check(bool pass, string message) { if (!pass) throw new Exception(message); }

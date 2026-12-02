@@ -326,6 +326,7 @@ public static class GameplayChecks
         var items = new ItemSystem();
         int points = 0;
         Action<int> score = x => points += x;
+        platforms.SpawnedThisTick.Add(platforms.Starter); // Fixture: a new safe platform carries the initial crate.
         items.Tick(Step, 3.1f, new RunInput { Interact = true }, player, platforms, enemy, Silent, IgnoreImpact, score);
         Check(player.HasCrate && items.Pickup == null, "E picks up a nearby crate.");
         var decoy = Surface(player.X + 95, player.Feet - 53);

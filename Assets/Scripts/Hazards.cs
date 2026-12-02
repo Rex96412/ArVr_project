@@ -158,40 +158,36 @@ namespace PixelSurvival
             new Vector2(ClampCrateX(player.X + facing * 22), player.Feet - 23);
         public readonly List<ThrownCrate> Projectiles = new List<ThrownCrate>(8);
         public CratePickup Pickup { get; private set; }
-        float next = 3;
+        float next = GameTuning.CrateRespawnDelay;
+        long lastSpawnBatch = -1;
 
         public void Tick(float dt, float time, RunInput input, Player player, PlatformManager platforms,
             EnemyManager enemies, Action<SoundCue> sound, Action<Vector2, int> impact, Action<int> score,
             PenguinEnemyManager penguins = null)
         {
+            bool freshSpawns = platforms.SpawnBatch != lastSpawnBatch;
+            lastSpawnBatch = platforms.SpawnBatch;
             if (Pickup != null)
             {
                 Vector2 position = Pickup.Position;
-                position.x = ClampCrateX(position.x);
-                Pickup.Offset = position.x - Pickup.Support.X;
                 if (Pickup.Support.Gone || Mathf.Abs(Pickup.Offset) >= Pickup.Support.Width * .5f + CrateFootHalfWidth)
                 {
                     Projectiles.Add(new ThrownCrate {
                         Position = position,
-                        Velocity = new Vector2((Pickup.Support.X - Pickup.Support.PreviousX) / dt, 0)
+                        Velocity = new Vector2(dt > 0 ? (Pickup.Support.X - Pickup.Support.PreviousX) / dt : 0, 0)
                     });
                     Pickup = null;
                 }
             }
-            if (Pickup == null && Projectiles.Count == 0 && !player.HasCrate && time >= next)
+            if (freshSpawns && Pickup == null && Projectiles.Count == 0 && !player.HasCrate && time >= next)
             {
-                Platform best = null;
-                float distance = float.PositiveInfinity;
-                foreach (var p in platforms.Active)
+                foreach (var p in platforms.SpawnedThisTick)
                 {
-                    if (p.Gone || p.Kind != PlatformKind.Relay || p.Remaining < 3 ||
-                        Mathf.Abs(p.X - p.Destination) > 45) continue;
-                    float candidate = Vector2.Distance(new Vector2(p.X, p.Y), new Vector2(player.X, player.Feet));
-                    if (candidate >= distance) continue;
-                    distance = candidate;
-                    best = p;
+                    if (p.Gone || p.Origin == PlatformOrigin.Manual || p.Remaining < 3 ||
+                        p.Kind is not (PlatformKind.Relay or PlatformKind.Normal or PlatformKind.Swift or PlatformKind.Grow or PlatformKind.Bounce)) continue;
+                    Pickup = new CratePickup { Support = p };
+                    break;
                 }
-                if (best != null) Pickup = new CratePickup { Support = best };
             }
 
             if (input.Interact && Pickup != null && !player.HasCrate &&
@@ -221,9 +217,11 @@ namespace PixelSurvival
             for (int i = Projectiles.Count - 1; i >= 0; i--)
             {
                 if (!MoveCrate(Projectiles[i], dt, platforms.Active, enemies, sound, impact, score, penguins)) continue;
-                if (Pickup == null) next = time + 2.5f;
+                if (Pickup == null) next = time + GameTuning.CrateRespawnDelay;
                 Projectiles.RemoveAt(i);
             }
+            if (Pickup != null || Projectiles.Count > 0 || player.HasCrate)
+                next = time + GameTuning.CrateRespawnDelay;
         }
 
         bool MoveCrate(ThrownCrate box, float dt, List<Platform> platforms, EnemyManager enemies,

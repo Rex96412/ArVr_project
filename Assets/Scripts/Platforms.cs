@@ -5,7 +5,7 @@ using UnityEngine;
 namespace PixelSurvival
 {
     public enum PlatformKind { Relay, Normal, Spikes, Swift, Shrink, Grow, Crumble, Bounce, Fake }
-    public enum PlatformOrigin { Random, PlayerNearby }
+    public enum PlatformOrigin { Random, PlayerNearby, Manual }
 
     public sealed class Platform
     {
@@ -101,6 +101,19 @@ namespace PixelSurvival
     public sealed class PlatformManager
     {
         public readonly List<Platform> Active = new List<Platform>(GameTuning.MaxLivePlatforms);
+        public readonly List<Platform> SpawnedThisTick = new List<Platform>(3);
+        public long SpawnBatch { get; private set; }
+        readonly List<Platform> testPlatforms = new List<Platform>(GameTuning.MaxTestPlatforms);
+        public int AutomaticCount
+        {
+            get
+            {
+                int count = 0;
+                foreach (Platform p in Active)
+                    if (!p.Gone && p.Origin != PlatformOrigin.Manual) count++;
+                return count;
+            }
+        }
         static readonly PlatformKind[] Specials = {
             PlatformKind.Spikes, PlatformKind.Swift, PlatformKind.Shrink, PlatformKind.Grow, PlatformKind.Crumble, PlatformKind.Bounce
         };
@@ -141,14 +154,25 @@ namespace PixelSurvival
             return p;
         }
 
-        // Manual testing intentionally bypasses procedural spacing and population limits.
+        // Manual platforms have a separate FIFO budget and never occupy an automatic spawn slot.
         public Platform AddTestPlatform(Vector2 pointer)
         {
+            testPlatforms.RemoveAll(p => p.Gone || !Active.Contains(p));
+            if (testPlatforms.Count >= GameTuning.MaxTestPlatforms)
+            {
+                Platform oldest = testPlatforms[0];
+                oldest.Gone = true; // Player / crate support references detach on their next update.
+                Active.Remove(oldest);
+                testPlatforms.RemoveAt(0);
+            }
             const float width = 120;
             float x = Mathf.Clamp(pointer.x, GameTuning.FrameLeft + width / 2 + 4,
                 GameTuning.FrameRight - width / 2 - 4);
             float y = Mathf.Clamp(pointer.y, GameTuning.FrameTop + 4, GameTuning.FrameBottom - 18);
-            return Parked(x, y, width, float.PositiveInfinity, PlatformKind.Normal);
+            Platform platform = Parked(x, y, width, float.PositiveInfinity, PlatformKind.Normal);
+            platform.Origin = PlatformOrigin.Manual;
+            testPlatforms.Add(platform);
+            return platform;
         }
 
         public void Tick(float dt, float time, Difficulty difficulty, EventKind rule, Action<Platform> onGone,
@@ -156,6 +180,8 @@ namespace PixelSurvival
         {
             NewRelay = null;
             NewNearby = null;
+            SpawnedThisTick.Clear();
+            SpawnBatch++;
             int liveRelays = 0;
             for (int i = Active.Count - 1; i >= 0; i--)
             {
@@ -166,12 +192,12 @@ namespace PixelSurvival
                     if (p.X >= 0 && p.X <= 720) onGone(p);
                     Active.RemoveAt(i);
                 }
-                else if (p.Kind == PlatformKind.Relay) liveRelays++;
+                else if (p.Kind == PlatformKind.Relay && p.Origin != PlatformOrigin.Manual) liveRelays++;
             }
 
             float relayHeight = RelayHeights[nextRelayHeight];
             if (time >= nextRelay && liveRelays < GameTuning.MaxRelayPlatforms &&
-                Active.Count < GameTuning.MaxLivePlatforms && HeightIsClear(relayHeight))
+                AutomaticCount < GameTuning.MaxLivePlatforms && HeightIsClear(relayHeight))
             {
                 direction = -direction;
                 float width = Range(111, 145);
@@ -183,12 +209,13 @@ namespace PixelSurvival
                 NewRelay.Direction = direction;
                 NewRelay.Speed = difficulty.DriftSpeed + 150;
                 NewRelay.X = NewRelay.PreviousX = direction > 0 ? -width / 2 : 720 + width / 2;
+                SpawnedThisTick.Add(NewRelay);
                 nextRelay = time + difficulty.RelayInterval;
             }
 
             if (time >= nextExtra)
             {
-                if (Active.Count < GameTuning.MaxLivePlatforms)
+                if (AutomaticCount < GameTuning.MaxLivePlatforms)
                 {
                     bool nearby = preferNearby && player != null && SpawnNearby(player, difficulty);
                     if (!nearby) SpawnExtra(difficulty, SpecialsUnlocked ? rule : EventKind.None);
@@ -200,7 +227,7 @@ namespace PixelSurvival
             // Additional ordinary drifters have their own clock, leaving nearby attempts at their current cadence.
             if (time >= nextRandomNormal)
             {
-                bool spawned = Active.Count < GameTuning.MaxLivePlatforms && SpawnExtra(difficulty, EventKind.None, true);
+                bool spawned = AutomaticCount < GameTuning.MaxLivePlatforms && SpawnExtra(difficulty, EventKind.None, true);
                 nextRandomNormal = time + (spawned
                     ? Mathf.Lerp(GameTuning.RandomNormalIntervalStart, GameTuning.RandomNormalIntervalEnd, difficulty.Pace)
                     : .4f);
@@ -263,6 +290,7 @@ namespace PixelSurvival
                 NewNearby.SpawnReference = new Vector2(player.X, player.Feet);
                 NewNearby.BeginEntry(NewNearby.Destination < GameTuning.ArenaSize / 2 ? 1 : -1,
                     difficulty.DriftSpeed + 150);
+                SpawnedThisTick.Add(NewNearby);
                 return true;
             }
             return false;
@@ -289,10 +317,12 @@ namespace PixelSurvival
             if (rule == EventKind.Overdrive) speed *= 1.28f;
             float width = Range(87, 139);
             float x = dir > 0 ? -width / 2 : 720 + width / 2;
-            Active.Add(new Platform {
+            var spawned = new Platform {
                 X = x, PreviousX = x, Y = height, Width = width, PreviousWidth = width, BaseWidth = width,
                 Kind = kind, Direction = dir, Speed = speed, Life = 13f
-            });
+            };
+            Active.Add(spawned);
+            SpawnedThisTick.Add(spawned);
             return true;
         }
 

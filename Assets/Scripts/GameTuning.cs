@@ -30,6 +30,7 @@ namespace PixelSurvival
         public const float RandomNormalIntervalStart = 7f, RandomNormalIntervalEnd = 5.5f;
         public const float PlatformMinVerticalGap = 45f;
         public const int MaxNearbyPlatforms = 3;
+        public const int MaxTestPlatforms = 3;
         public const float PlayerModelWidth = 62, NearbyHorizontalRange = PlayerModelWidth * 3;
         public const float NearbyJumpMargin = 10, NearbyLifetime = 8.5f, MaxRelayHorizontalGap = 170;
         public const int MaxRelayPlatforms = 4, MaxLivePlatforms = MaxRelayPlatforms + 3;
@@ -38,6 +39,7 @@ namespace PixelSurvival
         public const float FirstEvent = 36f, EventDuration = 9f, EventCooldownStart = 15f, EventCooldownEnd = 7.5f;
         public const float ChargeStart = 1.50f, ChargeEnd = .96f, BeamDuration = .40f;
         public const float ThrowSpeed = 560f, ThrowLift = 195f, CrateGravity = 1120f;
+        public const float CrateRespawnDelay = 3f;
     }
 
     public readonly struct Difficulty

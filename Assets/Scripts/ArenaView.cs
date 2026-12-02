@@ -28,14 +28,18 @@ namespace PixelSurvival
                 if (world.Items.Pickup != null)
                 {
                     Vector2 at = world.Items.Pickup.Position;
-                    draw.Crate(at);
+                    Rect crateClip = PenguinEnemyManager.SpawnBounds;
+                    GUI.BeginGroup(crateClip);
+                    Vector2 visibleAt = at - crateClip.position;
+                    draw.Crate(visibleAt);
                     float near = Vector2.Distance(new Vector2(world.Player.X, world.Player.Feet - 15), at);
                     if (near < 63 && !world.Player.HasCrate)
                     {
-                        draw.Fill(at.x - 12, at.y - 41, 24, 19, Ink);
-                        draw.Outline(new Rect(at.x - 12, at.y - 41, 24, 19), Gold);
-                        draw.Text("E", new Rect(at.x - 12, at.y - 41, 24, 19), 12, Gold, true, true, TextAnchor.MiddleCenter);
+                        draw.Fill(visibleAt.x - 12, visibleAt.y - 41, 24, 19, Ink);
+                        draw.Outline(new Rect(visibleAt.x - 12, visibleAt.y - 41, 24, 19), Gold);
+                        draw.Text("E", new Rect(visibleAt.x - 12, visibleAt.y - 41, 24, 19), 12, Gold, true, true, TextAnchor.MiddleCenter);
                     }
+                    GUI.EndGroup();
                 }
                 foreach (var cube in world.Items.Projectiles)
                 {
