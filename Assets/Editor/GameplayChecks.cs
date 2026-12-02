@@ -26,6 +26,7 @@ public static class GameplayChecks
         BeamTiming();
         CrateInteractions();
         CratePersistsAndFalls();
+        CrateLandingKeepsContactPoint();
         SpawnerAndDifficulty();
         BossScoreAndFreeze();
         CowWarningAndFall();
@@ -35,9 +36,9 @@ public static class GameplayChecks
         BossLaughHasThreeBeats();
         DoroMilestoneAndLaserGrace();
 #if UNITY_EDITOR
-        Debug.Log("Pixel Survival: sixteen gameplay check groups passed.");
+        Debug.Log("Pixel Survival: seventeen gameplay check groups passed.");
 #else
-        Console.WriteLine("Pixel Survival: sixteen gameplay check groups passed.");
+        Console.WriteLine("Pixel Survival: seventeen gameplay check groups passed.");
 #endif
     }
 
@@ -234,6 +235,42 @@ public static class GameplayChecks
         player.Feet = lower.Y;
         Tick(new RunInput { Interact = true });
         Check(player.HasCrate && items.Pickup == null, "The box can be picked up again after landing.");
+    }
+
+    static void CrateLandingKeepsContactPoint()
+    {
+        foreach (int direction in new[] { -1, 1 })
+        {
+            var manager = new PlatformManager(new System.Random(31));
+            manager.Active.Clear();
+            var platform = Surface(400, 520);
+            platform.PreviousX = platform.X - 2;
+            manager.Active.Add(platform);
+            var player = new Player(manager.Starter);
+            var enemies = new EnemyManager(new System.Random(31));
+            var items = new ItemSystem();
+            float edgeAtStart = platform.PreviousX + direction * platform.Width * .5f;
+            var box = new ThrownCrate {
+                Position = new Vector2(edgeAtStart + direction * 6, platform.Y - ItemSystem.CrateRadius - 1),
+                Velocity = new Vector2(direction * 60, 240),
+                TiltDirection = direction
+            };
+            Vector2 start = box.Position;
+            items.Projectiles.Add(box);
+            Vector2 effect = Vector2.zero;
+            items.Tick(Step, 1, default, player, manager, enemies, Silent, (p, _) => effect = p, _ => { });
+            Check(items.Pickup?.Support == platform && items.Projectiles.Count == 0,
+                "The crate can land on either platform edge with a visible overlap.");
+            float contactFraction = 1 / ((240 + GameTuning.CrateGravity * Step) * Step);
+            float expectedX = start.x + box.Velocity.x * Step * contactFraction +
+                (platform.X - platform.PreviousX) * (1 - contactFraction);
+            Check(Mathf.Abs(items.Pickup.Position.x - expectedX) < .01f &&
+                items.Pickup.Position.y + ItemSystem.CrateRadius == platform.Y,
+                "The resting sprite stays at the collision position instead of snapping to the platform.");
+            Check(effect.y == platform.Y && effect.x >= platform.Left && effect.x <= platform.Right,
+                "Landing dust appears where the crate overlaps the platform.");
+            Check(box.Angle == 0, "A descending box squares up before touchdown.");
+        }
     }
 
     static void SpawnerAndDifficulty()

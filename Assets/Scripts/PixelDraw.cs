@@ -11,6 +11,9 @@ namespace PixelSurvival
         public static readonly Color Danger = Hex(0xFF7297), Pink = Hex(0xF9AFD1);
         readonly Dictionary<(int, bool, bool, TextAnchor), GUIStyle> styles = new Dictionary<(int, bool, bool, TextAnchor), GUIStyle>();
         readonly Font display, mono;
+        readonly Texture2D[] cratePoses;
+        const int CratePoseStep = 4;
+        const int CratePosesEachSide = (int)(ItemSystem.MaxCrateTilt / CratePoseStep);
         public bool Painting => Event.current.type == EventType.Repaint;
         public Texture2D Landscape { get; }
         public Texture2D Atlas { get; }
@@ -22,6 +25,9 @@ namespace PixelSurvival
             Atlas = Resources.Load<Texture2D>("DragonAtlas");
             if (Atlas != null) Atlas.filterMode = FilterMode.Point;
             Landscape = MakeLandscape();
+            cratePoses = new Texture2D[2 * CratePosesEachSide + 1];
+            for (int i = 0; i < cratePoses.Length; i++)
+                cratePoses[i] = MakeCratePose((i - CratePosesEachSide) * CratePoseStep);
         }
 
         static Font LoadFont(string[] names)
@@ -35,6 +41,7 @@ namespace PixelSurvival
         public void Dispose()
         {
             Object.Destroy(Landscape);
+            foreach (var pose in cratePoses) Object.Destroy(pose);
         }
 
         public static Color Hex(uint color) => new Color32((byte)(color >> 16), (byte)(color >> 8), (byte)color, 255);
@@ -118,6 +125,46 @@ namespace PixelSurvival
             const float cell = 1f / 6;
             GUI.DrawTextureWithTexCoords(rect, atlas, new Rect((col + (flip ? 1 : 0)) * cell,
                 (rowCount - 1 - row) / (float)rowCount, flip ? -cell : cell, 1f / rowCount));
+        }
+
+        public void Crate(Vector2 center, float angle = 0)
+        {
+            if (!Painting) return;
+            int index = Mathf.Clamp(Mathf.RoundToInt(angle / CratePoseStep) + CratePosesEachSide, 0, cratePoses.Length - 1);
+            float radius = ItemSystem.CrateRadius;
+            GUI.DrawTexture(new Rect(Mathf.Round(center.x) - radius, Mathf.Round(center.y) - radius, radius * 2, radius * 2),
+                cratePoses[index]);
+        }
+
+        static Texture2D MakeCratePose(float degrees)
+        {
+            const int size = (int)(ItemSystem.CrateRadius * 2);
+            const float center = size * .5f;
+            float radians = degrees * Mathf.Deg2Rad;
+            float c = Mathf.Cos(radians), s = Mathf.Sin(radians);
+            float extent = c + Mathf.Abs(s);
+            Color32 edge = Hex(0x392335), rail = Hex(0xBB783F), inset = Hex(0x6F422E), brace = Hex(0xDE9F61), rim = Gold;
+            var pixels = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float dx = (x + .5f - center) * extent;
+                float dy = (y + .5f - center) * extent;
+                int u = Mathf.FloorToInt(center + dx * c + dy * s);
+                int v = Mathf.FloorToInt(center - dx * s + dy * c);
+                if (u < 0 || u >= size || v < 0 || v >= size) continue;
+                int border = Mathf.Min(Mathf.Min(u, v), Mathf.Min(size - 1 - u, size - 1 - v));
+                Color32 pixel = edge;
+                if (border >= 2) pixel = v <= 3 ? rim : rail;
+                if (border >= 5) pixel = Mathf.Abs(u - v) <= 1 || Mathf.Abs(u + v - size + 1) <= 1 ? brace : inset;
+                pixels[(size - 1 - y) * size + x] = pixel;
+            }
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false) {
+                filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp
+            };
+            texture.SetPixels32(pixels);
+            texture.Apply(false, true);
+            return texture;
         }
 
         public void Heart(float x, float y, bool full)

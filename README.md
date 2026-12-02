@@ -2,6 +2,8 @@
 
 Unity 6.6（6000.6.8f1）的單人像素平台生存遊戲。場地邏輯解析度為 720 × 720，並以等比縮放適應不同視窗。寬視窗在場地右側顯示操作與平台提示。
 
+完整系統與玩法規格見 [運作邏輯與系統分類](docs/GAMEPLAY-ARCHITECTURE.md)。
+
 ## 啟動
 
 1. 在 Unity Hub 選擇「Add project from disk」，加入包含 `Assets`、`Packages`、`ProjectSettings` 的 `PixelPlatformSurvival` 資料夾。
@@ -53,11 +55,11 @@ Unity 6.6（6000.6.8f1）的單人像素平台生存遊戲。場地邏輯解析�
 | `Assets/Resources/DragonLaughAtlas.png`、`DoroAtlas.png` | 你提供的小黃龍 6 格大笑與 Doro 24 格動畫 |
 | `Assets/Editor/GameplayChecks.cs` | 可從 **Pixel Survival → Run gameplay checks** 執行的玩法檢查 |
 
-降低 `JumpSpeed` 或增加 `Gravity` 會壓縮安全跳躍距離。調整後可重跑玩法檢查，並在 Play 模式試跳接力平台。提高 `ProgressSeconds` 可放慢難度爬升，調高 `FirstEnemy` 可延後首隻怪物。
+降低 `JumpSpeed` 或增加 `Gravity` 會壓縮安全跳躍距離。調整後可重跑玩法檢查，並在 Play 模式試跳接力平台。提高 `ProgressSeconds` 可放慢難度爬升，調高 `BossBeamDelay` 可延後第二次響指到首隻雷射機器人出場的間隔。
 
 ## 驗證狀態
 
-使用此版本 Unity 的組件成功編譯遊戲與編輯器指令，並通過十六組玩法檢查。涵蓋首段接力、單向碰撞、移動平台載送、跳躍緩衝、離地寬容、各種平台、傷害、兩種死亡、重啟、光束警示、木箱及四組各 10 分鐘的生成壓力測試，以及兩次首領門檻、定格、平台解鎖、2–5 次攻擊後的退場，遠距離追擊、攻擊落點鎖定、兩次響指與敲擊的順序，笑聲三拍波形，以及小黃龍大笑和 600 分 Doro 的完整流程。
+使用此版本 Unity 的組件成功編譯遊戲與編輯器指令，並通過十七組玩法檢查。涵蓋首段接力、單向碰撞、移動平台載送、跳躍緩衝、離地寬容、各種平台、傷害、兩種死亡、重啟、光束警示、木箱及四組各 10 分鐘的生成壓力測試，以及兩次首領門檻、定格、平台解鎖、2–5 次攻擊後的退場，遠距離追擊、攻擊落點鎖定、兩次響指與敲擊的順序，笑聲三拍波形，以及小黃龍大笑和 600 分 Doro 的完整流程。
 
 目前環境啟動 Unity Editor 時，資產資料庫無法初始化共享記憶體，桌面操作也未獲核准。因此尚未實際驗證 Play 模式的畫面、鍵盤滑鼠和音效，亦尚未輸出 macOS 應用程式。
 

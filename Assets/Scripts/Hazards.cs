@@ -139,13 +139,15 @@ namespace PixelSurvival
     public sealed class ThrownCrate
     {
         public Vector2 Position, Velocity;
-        public float Angle, Spin;
+        public float Angle, TiltDirection;
         public bool CanInterrupt;
     }
 
     public sealed class ItemSystem
     {
-        public const float CrateRadius = 10;
+        public const float CrateRadius = 10, CrateFootHalfWidth = 9, MaxCrateTilt = 12;
+        public static Vector2 HandPosition(Player player, int facing) =>
+            new Vector2(ClampCrateX(player.X + facing * 22), player.Feet - 23);
         public readonly List<ThrownCrate> Projectiles = new List<ThrownCrate>(8);
         public CratePickup Pickup { get; private set; }
         float next = 3;
@@ -158,7 +160,7 @@ namespace PixelSurvival
                 Vector2 position = Pickup.Position;
                 position.x = ClampCrateX(position.x);
                 Pickup.Offset = position.x - Pickup.Support.X;
-                if (Pickup.Support.Gone || Mathf.Abs(Pickup.Offset) >= Pickup.Support.Width * .5f)
+                if (Pickup.Support.Gone || Mathf.Abs(Pickup.Offset) >= Pickup.Support.Width * .5f + CrateFootHalfWidth)
                 {
                     Projectiles.Add(new ThrownCrate {
                         Position = position,
@@ -199,9 +201,9 @@ namespace PixelSurvival
                 player.HasCrate = false;
                 player.PickupClock = 0;
                 Projectiles.Add(new ThrownCrate {
-                    Position = new Vector2(ClampCrateX(player.X + face * 22), player.Feet - 25),
+                    Position = HandPosition(player, face),
                     Velocity = new Vector2(face * GameTuning.ThrowSpeed, -GameTuning.ThrowLift),
-                    Spin = face * 520,
+                    TiltDirection = face,
                     CanInterrupt = true
                 });
                 sound(SoundCue.Throw);
@@ -223,7 +225,8 @@ namespace PixelSurvival
             Vector2 to = from + box.Velocity * dt;
             float boundary = GameTuning.Wall + CrateRadius;
             to.x = ClampCrateX(to.x);
-            box.Angle += box.Spin * dt;
+            float tilt = MaxCrateTilt * box.TiltDirection * (1 - Mathf.Clamp01(box.Velocity.y / 155));
+            box.Angle = Mathf.MoveTowards(box.Angle, tilt, 112 * dt);
 
             var enemy = enemies.Active;
             float enemyHit = box.CanInterrupt && enemy != null && enemy.Phase != BeamPhase.Retreat
@@ -234,7 +237,7 @@ namespace PixelSurvival
             foreach (var platform in platforms)
             {
                 if (platform.Kind == PlatformKind.Fake) continue;
-                float contact = Collision.TopContact(from + radius, to + radius, CrateRadius * .85f, platform);
+                float contact = Collision.TopContact(from + radius, to + radius, CrateFootHalfWidth, platform);
                 if (contact >= first) continue;
                 first = contact;
                 target = platform;
@@ -255,14 +258,16 @@ namespace PixelSurvival
             {
                 Vector2 point = Vector2.Lerp(from, to, first);
                 float center = Mathf.Lerp(target.PreviousX, target.X, first);
-                float offset = Mathf.Clamp(point.x - center, -target.Width * .5f + 1, target.Width * .5f - 1);
-                box.Position = new Vector2(ClampCrateX(target.X + offset), target.Y - CrateRadius);
-                impact(box.Position + radius, 0);
+                // Carry the contact point through the rest of this tick as the platform moves.
+                float x = ClampCrateX(point.x + (target.X - center));
+                box.Position = new Vector2(x, target.Y - CrateRadius);
+                impact(new Vector2(Mathf.Clamp(x, target.Left, target.Right), target.Y), 0);
                 sound(SoundCue.Impact);
                 if (target.Kind == PlatformKind.Bounce)
                 {
                     box.Velocity.y = -415;
-                    box.Spin *= .65f;
+                    box.Angle = 0;
+                    box.TiltDirection *= .55f;
                     return false;
                 }
                 target.Trigger();
@@ -275,7 +280,7 @@ namespace PixelSurvival
                 box.Position = Vector2.Lerp(from, to, enemyHit);
                 box.Velocity.x *= -.24f;
                 box.Velocity.y = Mathf.Min(box.Velocity.y, -90);
-                box.Spin *= -.46f;
+                box.TiltDirection *= -.38f;
                 box.CanInterrupt = false;
                 enemies.Interrupt();
                 score(180);
@@ -293,7 +298,7 @@ namespace PixelSurvival
                     sound(SoundCue.Impact);
                 }
                 box.Velocity.x *= -.36f;
-                box.Spin *= -.47f;
+                box.TiltDirection *= -.44f;
             }
             return to.y - CrateRadius > GameTuning.ArenaSize;
         }

@@ -25,7 +25,7 @@ namespace PixelSurvival
                 if (world.Items.Pickup != null)
                 {
                     Vector2 at = world.Items.Pickup.Position;
-                    Crate(at.x, at.y, (int)(ItemSystem.CrateRadius * 2));
+                    draw.Crate(at);
                     float near = Vector2.Distance(new Vector2(world.Player.X, world.Player.Feet - 15), at);
                     if (near < 63 && !world.Player.HasCrate)
                     {
@@ -36,10 +36,12 @@ namespace PixelSurvival
                 }
                 foreach (var cube in world.Items.Projectiles)
                 {
-                    Matrix4x4 matrix = GUI.matrix;
-                    GUIUtility.RotateAroundPivot(cube.Angle, cube.Position);
-                    Crate(cube.Position.x, cube.Position.y, (int)(ItemSystem.CrateRadius * 2));
-                    GUI.matrix = matrix;
+                    draw.Crate(cube.Position, cube.Angle);
+                    if (debug)
+                    {
+                        float r = ItemSystem.CrateRadius;
+                        draw.Outline(new Rect(cube.Position.x - r, cube.Position.y - r, r * 2, r * 2), Gold);
+                    }
                 }
                 Enemy(world.Enemies.Active, debug);
                 Boss.Draw(world.Boss, debug);
@@ -47,7 +49,7 @@ namespace PixelSurvival
                 {
                     Boss.DrawPlayerLaugh(world.Player, world.Boss.PlayerLaughProgress);
                     if (world.Player.HasCrate)
-                        Crate(world.Player.X + world.Player.Facing * 23, world.Player.Feet - 14, 18);
+                        draw.Crate(ItemSystem.HandPosition(world.Player, world.Player.Facing));
                     if (debug) draw.Outline(world.Player.Bounds, Gold, 2);
                 }
                 else DrawPlayer(world.Player, debug);
@@ -100,14 +102,14 @@ namespace PixelSurvival
                 PlatformKind.Bounce => Gold, PlatformKind.Fake => Hex(0x9AB4AF), _ => Hex(0x81CBB7)
             };
             float y = Mathf.Round(p.Y);
-            if (p.Crumbling) y += Mathf.Floor(clock * 36) % 2 == 0 ? 2 : -1;
+            float shake = p.Crumbling && Mathf.Floor(clock * 36) % 2 == 0 ? 2 : 0;
             float left = Mathf.Round(Mathf.Max(23, p.Left)), right = Mathf.Round(Mathf.Min(697, p.Right));
             float w = right - left;
             if (w <= 0) return;
             bool warning = p.Remaining < GameTuning.RelayWarning && p.Kind == PlatformKind.Relay;
             if (warning && Mathf.Floor(clock * 10) % 2 == 0) top = Hex(0xEAB06E);
-            draw.Fill(left, y + 3, w, 15, Hex(0x130C20));
-            draw.Fill(left + 2, y + 3, w - 4, 10, Color.Lerp(Panel, top, .25f));
+            draw.Fill(left, y + 3, w, 15 + shake, Hex(0x130C20));
+            draw.Fill(left + 2, y + 3 + shake, w - 4, 10, Color.Lerp(Panel, top, .25f));
             draw.Fill(left + 1, y, w - 2, 3, top);
             for (float x = left + 8; x < right - 5; x += 15)
             {
@@ -135,7 +137,7 @@ namespace PixelSurvival
             if (p.Kind == PlatformKind.Crumble)
                 for (float x = left + 11; x < right - 5; x += p.Crumbling ? 14 : 28)
                 {
-                    draw.Fill(x, y, 2, 6, Ink); draw.Fill(x - 2, y + 5, 2, 4, Ink);
+                    draw.Fill(x, y, 2, 6, Ink); draw.Fill(x - 2, y + 5 + shake, 2, 4, Ink);
                 }
             if (p.Kind == PlatformKind.Swift && w > 36)
                 draw.Text(p.Direction > 0 ? ">>>" : "<<<", new Rect(left, y - 16, w, 17), 12, top, true, true, TextAnchor.MiddleCenter);
@@ -185,21 +187,6 @@ namespace PixelSurvival
                 draw.Dragon(col, row, new Rect(x - 31, foot - 59, 62, 62), p.Facing < 0);
             }
             if (debug) draw.Outline(p.Bounds, Gold, 2);
-        }
-
-        void Crate(float x, float y, int size)
-        {
-            x = Mathf.Round(x - size / 2f);
-            y = Mathf.Round(y - size / 2f);
-            draw.Fill(x, y, size, size, Hex(0x392335));
-            draw.Fill(x + 2, y + 2, size - 4, size - 4, Hex(0xBB783F));
-            draw.Fill(x + 5, y + 5, size - 10, size - 10, Hex(0x6F422E));
-            draw.Fill(x + 2, y + 2, size - 4, 2, Gold);
-            for (int d = 5; d < size - 5; d += 2)
-            {
-                draw.Fill(x + d, y + d, 2, 2, Hex(0xDE9F61));
-                draw.Fill(x + size - 2 - d, y + d, 2, 2, Hex(0xDE9F61));
-            }
         }
 
         void Enemy(BeamEnemy enemy, bool debug)
