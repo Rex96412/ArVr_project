@@ -17,6 +17,7 @@ namespace PixelSurvival
     {
         public readonly PlatformManager Platforms;
         public readonly EnemyManager Enemies;
+        public readonly PenguinEnemyManager Penguins;
         public readonly EventManager Events;
         public readonly ItemSystem Items = new ItemSystem();
         public readonly Player Player;
@@ -36,13 +37,14 @@ namespace PixelSurvival
         public EndReason End { get; private set; }
         public Difficulty Difficulty => new Difficulty(Time);
 
-        public RunWorld(int seed, Action<SoundCue> sound)
+        public RunWorld(int seed, Action<SoundCue> sound, PenguinShooterSettings penguinSettings = null)
         {
             this.sound = sound;
             var random = new System.Random(seed);
             effects = new System.Random(seed ^ 0x52B8);
             Platforms = new PlatformManager(random);
             Enemies = new EnemyManager(random);
+            Penguins = new PenguinEnemyManager(seed ^ 0x3197, penguinSettings);
             Events = new EventManager(random);
             Player = new Player(Platforms.Starter);
             Platforms.Starter.Visit();
@@ -68,7 +70,8 @@ namespace PixelSurvival
             ScoreFlash = Mathf.Max(0, ScoreFlash - dt);
             Difficulty difficulty = Difficulty;
             if (Platforms.SpecialsUnlocked) Events.Tick(dt, Time, difficulty);
-            Platforms.Tick(dt, Time, difficulty, Events.Active, collapse);
+            Platforms.Tick(dt, Time, difficulty, Events.Active, collapse, Player);
+            Vector2 previousPlayerCenter = Player.Bounds.center;
             Player.Tick(dt, input, Platforms.Active);
 
             if (Player.Jumped)
@@ -89,9 +92,10 @@ namespace PixelSurvival
             if (!beamsWereUnlocked && Boss.BeamsUnlocked)
                 Enemies.ScheduleFirst(Time + GameTuning.BossBeamDelay);
             if (Boss.HoldsBackBeams) Enemies.SuppressUntil(Time + GameTuning.MiniBossBeamGrace);
-            Items.Tick(dt, Time, input, Player, Platforms, Enemies, sound, impact, addScore);
+            Items.Tick(dt, Time, input, Player, Platforms, Enemies, sound, impact, addScore, Penguins);
             if (Boss.BeamsUnlocked && !Boss.HoldsBackBeams)
                 Enemies.Tick(dt, Time, difficulty, Player, damage, sound, beamDodged);
+            Penguins.Tick(dt, Score, Player, previousPlayerCenter, Damage, sound);
             TickParticles(dt);
             if (Player.Health <= 0) Finish(EndReason.NoHealth);
             else if (Player.Feet > GameTuning.DeathLine) Finish(EndReason.Void);
@@ -112,6 +116,17 @@ namespace PixelSurvival
             ScoreFlash = .66f;
         }
 
+        public void AddTestScore()
+        {
+            if (End == EndReason.None) AddScore(10);
+        }
+
+        public Platform AddTestPlatform(Vector2 pointer)
+        {
+            if (End != EndReason.None || !PenguinEnemyManager.SpawnBounds.Contains(pointer)) return null;
+            return Platforms.AddTestPlatform(pointer);
+        }
+
         void Finish(EndReason reason)
         {
             End = reason;
@@ -120,7 +135,12 @@ namespace PixelSurvival
 
         void Damage()
         {
-            if (!Player.Damage()) return;
+            Damage(1);
+        }
+
+        void Damage(int amount)
+        {
+            if (!Player.Damage(amount)) return;
             DamageFlash = .22f;
             Burst(new Vector2(Player.X, Player.Feet - 18), 18, 1, 140);
             sound(SoundCue.Damage);

@@ -1,0 +1,30 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3d5a75bb553d46a469452b331e94a62e, type: 3}
+  m_Name: PenguinShooterSettings
+  m_EditorClassIdentifier: Assembly-CSharp::PixelSurvival.PenguinShooterSettings
+  firstScore: 100
+  scoreInterval: 50
+  edge: 0
+  randomEdge: 1
+  randomEdgePosition: 1
+  edgeInset: 6
+  edgePosition: 0.5
+  fireDelay: 1
+  enterSeconds: 0.45
+  exitSeconds: 0.45
+  hiddenDistance: 56
+  retreatDelay: 0.65
+  bulletSpeed: 260
+  bulletRadius: 6
+  bulletLifetime: 4
+  damage: 1
