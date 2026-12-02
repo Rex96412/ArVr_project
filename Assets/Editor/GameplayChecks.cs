@@ -20,6 +20,7 @@ public static class GameplayChecks
     {
         OneWayLanding();
         ReachFirstRelay();
+        ScoreUniquePlatforms();
         JumpForgivenessAndCarry();
         SpecialPlatforms();
         DamageVoidAndReset();
@@ -36,10 +37,11 @@ public static class GameplayChecks
         BossLaughHasThreeBeats();
         DoroMilestoneAndLaserGrace();
         DoroDashLocksAndClearsDrop();
+        RepeatedMiniBossesAndRewards();
 #if UNITY_EDITOR
-        Debug.Log("Pixel Survival: eighteen gameplay check groups passed.");
+        Debug.Log("Pixel Survival: twenty gameplay check groups passed.");
 #else
-        Console.WriteLine("Pixel Survival: eighteen gameplay check groups passed.");
+        Console.WriteLine("Pixel Survival: twenty gameplay check groups passed.");
 #endif
     }
 
@@ -73,7 +75,91 @@ public static class GameplayChecks
             world.Tick(Step, new RunInput { Move = move, Jump = i == 15 });
             if (world.Player.Ground == target) break;
         }
-        Check(world.Player.Ground == target && world.Score >= 10, "A start-to-relay jump lands and scores during a full run tick.");
+        Check(world.Player.Ground == target && world.Score == GameTuning.NormalPlatformPoints, "A start-to-relay jump lands and scores during a full run tick.");
+    }
+
+    static void ScoreUniquePlatforms()
+    {
+        var world = new RunWorld(42, Silent);
+        for (int i = 0; i < 145; i++) world.Tick(Step, default);
+        Check(world.Score == 0 && world.Time > 1 && world.Platforms.Starter.Visited,
+            "Time and the initial foothold do not award points.");
+
+        Platform a = Surface(345, 665), b = Surface(345, 665);
+        LandOnFixture(world, a);
+        Check(world.Score == 5 && a.Visited, "An ordinary platform awards five and is marked as visited.");
+        LandOnFixture(world, b);
+        LandOnFixture(world, a);
+        Check(world.Score == 10 && b.Visited, "Backtracking between existing platforms cannot farm points.");
+
+        Platform spring = Surface(345, 665);
+        spring.Kind = PlatformKind.Bounce;
+        LandOnFixture(world, spring);
+        Check(world.Score == 20 && spring.Visited && world.Player.Bounced && world.Player.Ground == null,
+            "A special bounce surface gives ten even though the player immediately leaves it.");
+        spring.Morph(PlatformKind.Grow);
+        LandOnFixture(world, spring);
+        Check(world.Score == 20 && spring.Visited, "A changed platform keeps its visit history.");
+
+        Platform spike = Surface(345, 665);
+        spike.Kind = PlatformKind.Spikes;
+        int health = world.Player.Health;
+        LandOnFixture(world, spike);
+        Check(world.Score == 20 && spike.Visited && world.Player.Health == health - 1, "Spikes never score and still damage the player.");
+        world.Player.Invulnerability = 1;
+        Platform protectedSpike = Surface(345, 665);
+        protectedSpike.Kind = PlatformKind.Spikes;
+        LandOnFixture(world, protectedSpike);
+        Check(world.Score == 20 && world.Player.Health == health - 1, "An invulnerable spike landing earns zero.");
+
+        Platform fake = Surface(345, 665);
+        fake.Kind = PlatformKind.Fake;
+        LandOnFixture(world, fake);
+        Check(world.Score == 30 && fake.Gone && !fake.Visited && world.Player.Ground == null,
+            "Breaking a fake while falling gives ten without counting a landing.");
+        Check(!fake.BreakFake(), "A destroyed fake cannot score twice.");
+        var enemy = new EnemyManager(new System.Random(42));
+        enemy.ScheduleFirst(1);
+        enemy.Tick(Step, 1, new Difficulty(1), world.Player, () => { }, Silent);
+        var items = new ItemSystem();
+        var target = enemy.Active;
+        items.Projectiles.Add(new ThrownCrate {
+            Position = target.Body.center, Velocity = Vector2.zero, CanInterrupt = true
+        });
+        int robotPoints = 0;
+        items.Tick(Step, 1, default, world.Player, world.Platforms, enemy, Silent, IgnoreImpact, points => robotPoints += points);
+        Check(target.Phase == BeamPhase.Retreat && robotPoints == 0,
+            "Crates can still interrupt laser robots without awarding legacy points.");
+    }
+
+    static void LandOnFixture(RunWorld world, Platform surface)
+    {
+        world.Platforms.Active.Add(surface);
+        world.Player.Ground = null;
+        world.Player.X = surface.X;
+        world.Player.Feet = surface.Y - 1;
+        world.Player.Vx = 0;
+        world.Player.Vy = 250;
+        world.Player.Coyote = 0;
+        world.Tick(Step, default);
+        world.Platforms.Active.Remove(surface);
+    }
+
+    static void EarnFixtureScore(RunWorld world, int score)
+    {
+        var ground = world.Player.Ground;
+        float x = world.Player.X, feet = world.Player.Feet;
+        while (world.Score < score)
+        {
+            int before = world.Score;
+            LandOnFixture(world, Surface(345, 660));
+            Check(world.Score == before + GameTuning.NormalPlatformPoints,
+                "Milestone tests earn points from distinct regular platform contacts.");
+        }
+        world.Player.Ground = ground;
+        world.Player.X = x;
+        world.Player.Feet = feet;
+        world.Player.Vx = world.Player.Vy = 0;
     }
 
     static void JumpForgivenessAndCarry()
@@ -188,7 +274,7 @@ public static class GameplayChecks
         Check(!player.HasCrate && items.Projectiles.Count == 1, "Mouse aim throws a held crate.");
         for (int i = 0; i < 46; i++)
             items.Tick(Step, 3.2f + i * Step, default, player, platforms, enemy, Silent, IgnoreImpact, score);
-        Check(decoy.Gone && points == 40 && items.Projectiles.Count == 1,
+        Check(decoy.Gone && points == GameTuning.FakePlatformPoints && items.Projectiles.Count == 1,
             "A thrown crate reveals a fake and stays physical while in flight.");
         Check(float.IsPositiveInfinity(PixelSurvival.Collision.SegmentHit(new Vector2(1, 4), new Vector2(10, 4), new Rect(3, 8, 2, 1), 0)),
             "Swept projectile rejects a missed target.");
@@ -358,15 +444,14 @@ public static class GameplayChecks
             world.Player.Feet = footing.Y;
             world.Player.Ground = footing;
 
-            for (int i = 0; i < 120 * 20 && world.Boss.Stage == BossStage.Waiting; i++)
-            {
-                Check(!world.Platforms.SpecialsUnlocked, "Special platforms are initially locked.");
-                foreach (var p in world.Platforms.Active)
-                    Check(p.Kind is PlatformKind.Normal or PlatformKind.Relay, "Only regular platforms spawn before the first spell.");
-                world.Tick(Step, default);
-            }
+            EarnFixtureScore(world, GameTuning.BossSpellScore);
+            Check(world.Boss.Stage == BossStage.Waiting && !world.Platforms.SpecialsUnlocked,
+                "Special platforms are locked while waiting for the first score threshold.");
+            foreach (var platform in world.Platforms.Active)
+                Check(platform.Kind is PlatformKind.Normal or PlatformKind.Relay, "Only regular platforms spawn before the first spell.");
+            world.Tick(Step, default);
             Check(world.Score == GameTuning.BossSpellScore && world.Boss.Stage == BossStage.PlatformSpell,
-                "The first UFO starts at exactly 200 by survival score.");
+                "The first UFO starts at exactly 75 from platform landings.");
 
             int visits = 0, freezeSteps = 0, observedSpells = 0;
             float beganAt = world.Time;
@@ -402,9 +487,10 @@ public static class GameplayChecks
         }
         Check(waveCounts.SetEquals(new[] { 2, 3 }), "Both two- and three-wave visits occur across multiple seeds.");
 
-        for (int i = 0; i < 120 * 100 && world.Boss.Stage == BossStage.BetweenVisits; i++) world.Tick(Step, default);
+        EarnFixtureScore(world, GameTuning.BossSummonScore);
+        world.Tick(Step, default);
         Check(world.Score == GameTuning.BossSummonScore && world.Boss.Stage == BossStage.Summoning,
-            "The UFO returns at 1000 points to summon the cow.");
+            "The UFO returns at 500 points to summon the cow.");
         float secondTime = world.Time;
         for (int i = 0; i < 120 * (GameTuning.BossVisitSeconds + 1) && world.Boss.Stage == BossStage.Summoning; i++)
         {
@@ -532,8 +618,12 @@ public static class GameplayChecks
         world.Player.Feet = footing.Y;
         bool defeatFinished = false, robotWarned = false, playerLaughFinished = false;
         int snapCount = 0, poundCount = 0, laughCount = 0, playerLaughCount = 0;
-        for (int i = 0; i < 120 * 120 && !(robotWarned && world.Boss.Stage == BossStage.AwaitingDoro); i++)
+        for (int i = 0; i < 120 * 120 && !(robotWarned && world.Boss.Stage == BossStage.BetweenVisits); i++)
         {
+            if (world.Boss.Stage == BossStage.Waiting && world.Score < GameTuning.BossSpellScore)
+                EarnFixtureScore(world, GameTuning.BossSpellScore);
+            if (world.Boss.Stage == BossStage.BetweenVisits && world.Score < GameTuning.BossSummonScore)
+                EarnFixtureScore(world, GameTuning.BossSummonScore);
             cues.Clear();
             bool hadCow = world.Boss.Cow.Visible;
             var previousMotion = world.Boss.Cow.Motion;
@@ -593,7 +683,7 @@ public static class GameplayChecks
             robotWarned |= world.Enemies.Active?.Phase == BeamPhase.Charge;
         }
         Check(laughCount == 1 && playerLaughCount == 1 && snapCount == 2 && poundCount == 2 &&
-            robotWarned && world.Boss.Stage == BossStage.AwaitingDoro,
+            robotWarned && world.Boss.Stage == BossStage.BetweenVisits,
             "The UFO and player laugh once each, both snaps occur, and the robot warns before the Doro milestone.");
     }
 
@@ -629,11 +719,17 @@ public static class GameplayChecks
         var lastMotion = DoroMotion.Hidden;
         for (int i = 0; i < 120 * 195 && !lasersResumed; i++)
         {
+            if (world.Boss.Stage == BossStage.Waiting && world.Score < GameTuning.BossSpellScore)
+                EarnFixtureScore(world, GameTuning.BossSpellScore);
+            if (world.Boss.Stage == BossStage.BetweenVisits && world.Score < GameTuning.BossSummonScore)
+                EarnFixtureScore(world, GameTuning.BossSummonScore);
+            if (world.Boss.Stage == BossStage.BetweenVisits && world.Boss.BeamsUnlocked && world.Score < GameTuning.DoroScore)
+                EarnFixtureScore(world, GameTuning.DoroScore);
             var previousEnemy = world.Enemies.Active;
             world.Player.Invulnerability = 2;
             world.Tick(Step, default);
             var doro = world.Boss.Doro;
-            if (world.Score < GameTuning.DoroScore) Check(!doro.Visible, "Doro stays hidden before 1800 points.");
+            if (world.Score < GameTuning.DoroScore) Check(!doro.Visible, "Doro stays hidden before 900 points.");
             if (doro.Visible)
             {
                 Check(world.Boss.Stage == BossStage.DoroPursuit && !world.Boss.Cow.Visible,
@@ -644,7 +740,7 @@ public static class GameplayChecks
             {
                 arrived = true;
                 Check(world.Score == GameTuning.DoroScore && world.Boss.BeamsUnlocked,
-                    "Doro enters at 1800 points after the UFO retaliation.");
+                    "Doro enters at 900 points after the UFO retaliation.");
             }
             warned |= doro.Motion == DoroMotion.Warning;
             attacked |= doro.Motion == DoroMotion.Dashing;
@@ -652,7 +748,8 @@ public static class GameplayChecks
             if (lastMotion == DoroMotion.Defeat && doro.Motion == DoroMotion.Hidden)
             {
                 defeated = true;
-                Check(world.Boss.Stage == BossStage.Cleared && doro.Attacks == doro.AttackLimit &&
+                Check(world.Boss.Stage == BossStage.BetweenVisits && doro.Attacks == doro.AttackLimit &&
+                    world.Score == GameTuning.DoroScore + GameTuning.MiniBossDefeatPoints &&
                     doro.Attacks >= GameTuning.MinPursuitAttacks && doro.Attacks <= GameTuning.MaxPursuitAttacks,
                     "Doro finishes its dash budget, falls and leaves permanently.");
             }
@@ -736,6 +833,85 @@ public static class GameplayChecks
             Check(finished && warns == limit && doro.Attacks == limit && hits > 0 && fellAfterExplosion && !doro.Visible,
                 "Doro completes the selected two-to-five dashes, explodes and falls out of play.");
         }
+    }
+
+    static void RepeatedMiniBossesAndRewards()
+    {
+        var world = new RunWorld(42, Silent);
+        var footing = Surface(349, 554);
+        world.Player.Ground = footing;
+        world.Player.X = footing.X;
+        world.Player.Feet = footing.Y;
+        void TickProtected()
+        {
+            world.Player.Ground = footing;
+            world.Player.X = footing.X;
+            world.Player.Feet = footing.Y;
+            world.Player.Invulnerability = 2;
+            world.Tick(Step, default);
+        }
+
+        EarnFixtureScore(world, GameTuning.BossSpellScore);
+        for (int i = 0; i < 120 * 16 && world.Boss.Stage != BossStage.BetweenVisits; i++) TickProtected();
+        Check(world.Boss.Stage == BossStage.BetweenVisits && world.Score == GameTuning.BossSpellScore,
+            "The initial flying saucer carries no mini-boss bonus.");
+
+        for (int wave = 0; wave < 4; wave++)
+        {
+            bool isDoro = wave % 2 == 1;
+            int threshold = GameTuning.BossSummonScore + GameTuning.MiniBossInterval * wave;
+            Check(world.Boss.NextMiniBossScore == threshold, "Every mini-boss uses the next fixed 400-point threshold.");
+            if (world.Score < threshold) EarnFixtureScore(world, threshold);
+            TickProtected();
+            Check(world.Boss.Stage == (isDoro ? BossStage.DoroPursuit : BossStage.Summoning),
+                "Cow and Doro alternate when each threshold is crossed.");
+
+            bool firstActorFrame = false;
+            if (wave == 0)
+            {
+                for (int i = 0; i < 120 * 6 && world.Boss.Stage != BossStage.Pursuit; i++)
+                {
+                    TickProtected();
+                    if (firstActorFrame || !world.Boss.Cow.Visible) continue;
+                    firstActorFrame = true;
+                    Check(world.Boss.Cow.Attacks == 0, "The first cow begins with a fresh attack budget.");
+                }
+                Check(world.Boss.Stage == BossStage.Pursuit && world.Boss.Cow.Visible, "Cow reaches its first pursuit.");
+                EarnFixtureScore(world, GameTuning.DoroScore - 150);
+            }
+
+            int before = world.Score, bonuses = 0, ordinaryPoints = 0;
+            for (int i = 0; i < 120 * 40 && world.Boss.Stage != BossStage.BetweenVisits; i++)
+            {
+                if (!firstActorFrame && (isDoro ? world.Boss.Doro.Visible : world.Boss.Cow.Visible))
+                {
+                    firstActorFrame = true;
+                    int attacks = isDoro ? world.Boss.Doro.Attacks : world.Boss.Cow.Attacks;
+                    Check(attacks == 0, "Each recurring actor starts with a fresh attack budget.");
+                }
+                int scoreAtStart = world.Score;
+                TickProtected();
+                Check(!world.Boss.Cow.Visible || !world.Boss.Doro.Visible, "Mini-bosses cannot overlap.");
+                int earned = world.Score - scoreAtStart;
+                if (earned < GameTuning.MiniBossDefeatPoints)
+                {
+                    ordinaryPoints += earned;
+                    continue;
+                }
+                bonuses++;
+                ordinaryPoints += earned - GameTuning.MiniBossDefeatPoints;
+                Check(!world.Boss.Cow.Visible && !world.Boss.Doro.Visible, "The bonus waits until the actor finishes falling.");
+                Check(world.Boss.Stage == (isDoro ? BossStage.BetweenVisits : BossStage.PlayerLaugh),
+                    "Crossing a threshold via reward waits until the current closing sequence ends.");
+            }
+            Check(firstActorFrame && bonuses == 1 && world.Score == before + ordinaryPoints + GameTuning.MiniBossDefeatPoints &&
+                world.Boss.Stage == BossStage.BetweenVisits, "All attacks, rewards and closing sequences resolve in order.");
+            if (wave == 0) Check(world.Score > GameTuning.DoroScore, "The defeat reward can cross the next threshold.");
+        }
+
+        var restart = new RunWorld(42, Silent);
+        Check(restart.Score == 0 && restart.Boss.NextMiniBossScore == GameTuning.BossSummonScore,
+            "A new run starts with the first mini-boss threshold again.");
     }
 
     static Platform Surface(float x, float y) => new Platform {

@@ -6,12 +6,14 @@ namespace PixelSurvival
     {
         public const int ArenaSize = 720, Wall = 26, HudBottom = 82, VoidTop = 630, DeathLine = 692;
         public const int MaxHealth = 3;
-        public const int BossSpellScore = 200, BossSummonScore = 1000, DoroScore = 1800;
+        public const int NormalPlatformPoints = 5, SpecialPlatformPoints = 10, FakePlatformPoints = 10;
+        public const int BossSpellScore = 75, BossSummonScore = 500, MiniBossInterval = 400;
+        public const int DoroScore = BossSummonScore + MiniBossInterval, MiniBossDefeatPoints = 200;
         public const int MinPursuitAttacks = 2, MaxPursuitAttacks = 5;
         public const float BossFirstVisitSeconds = 12f, BossCastHitStop = .32f;
         public const int BossMinSpells = 2, BossMaxSpells = 3;
         public const float BossVisitSeconds = 3.98f, BossRetaliationSeconds = 4.20f;
-        public const float BossBeamDelay = .42f, DoroBeamGrace = 1.30f;
+        public const float BossBeamDelay = .42f, MiniBossBeamGrace = 1.30f;
         public const float DoroDashWarning = .98f, DoroDashSpeed = 715f, DoroDropClearance = 12f;
         public const float PlayerLaughSeconds = .96f;
         public const float CowWarning = .74f, CowLockedWarning = .49f;

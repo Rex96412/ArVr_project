@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace PixelSurvival
 {
-    public enum BossStage { Waiting, PlatformSpell, BetweenVisits, Summoning, Pursuit, PlayerLaugh, Retaliation, AwaitingDoro, DoroPursuit, Cleared }
+    public enum BossStage { Waiting, PlatformSpell, BetweenVisits, Summoning, Pursuit, PlayerLaugh, Retaliation, DoroPursuit }
     public enum PursuitMotion { Hidden, Arriving, Ready, Following, Warning, Attacking, Miss, Falling, Defeat }
 
     public sealed class BossEncounter
@@ -22,6 +22,11 @@ namespace PixelSurvival
         readonly List<Platform> marked = new List<Platform>(3);
         readonly Action<SoundCue> play;
         readonly Action<Vector2, int> burst;
+        readonly Action<int> awardPoints;
+        int miniBossesStarted;
+        public int NextMiniBossScore => GameTuning.BossSummonScore + miniBossesStarted * GameTuning.MiniBossInterval;
+        public bool HoldsBackBeams => Stage is BossStage.Summoning or BossStage.Pursuit or BossStage.DoroPursuit ||
+            (Stage == BossStage.Retaliation && VisitTime < RetaliationSnapStart + 3 * SnapFrameSeconds);
         public BossStage Stage { get; private set; }
         public float VisitTime { get; private set; }
         int waveIndex;
@@ -92,11 +97,12 @@ namespace PixelSurvival
         bool Reached(float previous, float mark) => previous < mark && VisitTime >= mark;
         float ImpactStrength(float mark, float length) => VisitTime < mark ? 0 : 1 - Mathf.InverseLerp(mark, mark + length, VisitTime);
 
-        public BossEncounter(int seed, Action<SoundCue> play, Action<Vector2, int> burst, Action damage)
+        public BossEncounter(int seed, Action<SoundCue> play, Action<Vector2, int> burst, Action damage, Action<int> awardPoints)
         {
             random = new System.Random(seed);
             this.play = play;
             this.burst = burst;
+            this.awardPoints = awardPoints;
             Cow = new PlatformPursuit(play, burst, damage);
             Doro = new DoroDash(play, burst, damage);
         }
@@ -111,16 +117,21 @@ namespace PixelSurvival
                 SpellsCompleted = waveIndex = 0;
                 play(SoundCue.BossEnter);
             }
-            else if (Stage == BossStage.BetweenVisits && score >= GameTuning.BossSummonScore)
+            else if (Stage == BossStage.BetweenVisits && score >= NextMiniBossScore)
             {
-                Stage = BossStage.Summoning;
+                bool doroNext = miniBossesStarted % 2 == 1;
+                miniBossesStarted++;
                 VisitTime = 0;
-                play(SoundCue.BossEnter);
-            }
-            else if (Stage == BossStage.AwaitingDoro && score >= GameTuning.DoroScore)
-            {
-                Stage = BossStage.DoroPursuit;
-                Doro.Summon(player, random.Next(GameTuning.MinPursuitAttacks, GameTuning.MaxPursuitAttacks + 1));
+                if (doroNext)
+                {
+                    Stage = BossStage.DoroPursuit;
+                    Doro.Summon(player, random.Next(GameTuning.MinPursuitAttacks, GameTuning.MaxPursuitAttacks + 1));
+                }
+                else
+                {
+                    Stage = BossStage.Summoning;
+                    play(SoundCue.BossEnter);
+                }
             }
         }
 
@@ -171,18 +182,22 @@ namespace PixelSurvival
                     Stage = Stage switch {
                         BossStage.PlatformSpell => BossStage.BetweenVisits,
                         BossStage.Summoning => BossStage.Pursuit,
-                        _ => BossStage.AwaitingDoro
+                        _ => BossStage.BetweenVisits
                     };
                     marked.Clear();
                 }
             }
             if ((Stage == BossStage.Summoning || Stage == BossStage.Pursuit) && Cow.Tick(dt, player, platforms.Active))
             {
+                awardPoints(GameTuning.MiniBossDefeatPoints);
                 Stage = BossStage.PlayerLaugh;
                 VisitTime = 0;
             }
             if (Stage == BossStage.DoroPursuit && Doro.Tick(dt, player, platforms.Active))
-                Stage = BossStage.Cleared;
+            {
+                awardPoints(GameTuning.MiniBossDefeatPoints);
+                Stage = BossStage.BetweenVisits;
+            }
         }
 
         void UpdateSpells(float previous, Player player, PlatformManager platforms)
@@ -304,6 +319,8 @@ namespace PixelSurvival
 
         public void Summon(Player player, List<Platform> platforms, int attacks)
         {
+            Attacks = pursuitHops = 0;
+            landingOffset = 0;
             AttackLimit = attacks;
             float x = Mathf.Clamp(player.X + (player.X < 360 ? 172 : -172), 75, 645);
             var preferred = new Vector2(x, Mathf.Clamp(player.Feet, 310, 550));

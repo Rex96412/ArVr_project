@@ -21,6 +21,25 @@ namespace PixelSurvival
         public Rect Bounds => new Rect(Left, Y, Width, 14);
         public float Remaining => Life - Age;
 
+        public bool Visited { get; private set; }
+        public bool IsAboutToDisappear => Crumbling ||
+            (Kind == PlatformKind.Shrink && Width < 47) ||
+            Remaining < (Kind == PlatformKind.Relay ? GameTuning.RelayWarning : 1f);
+
+        public bool Visit()
+        {
+            if (Visited) return false;
+            Visited = true;
+            return true;
+        }
+
+        public bool BreakFake()
+        {
+            if (Kind != PlatformKind.Fake || Gone) return false;
+            Gone = true;
+            return true;
+        }
+
         public void Tick(float dt)
         {
             PreviousX = X;

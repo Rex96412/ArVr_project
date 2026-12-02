@@ -28,13 +28,13 @@ namespace PixelSurvival
         readonly Action<Platform> collapse;
         readonly Action<Vector2, int> impact;
         readonly Action<int> addScore;
-        Platform lastScored;
-        int bonus;
+        public int Score { get; private set; }
+        public int LatestPoints { get; private set; }
+        public float ScoreFlash { get; private set; }
         public float Time { get; private set; }
         public float DamageFlash { get; private set; }
         public EndReason End { get; private set; }
         public Difficulty Difficulty => new Difficulty(Time);
-        public int Score => Mathf.FloorToInt(Time * 12) + bonus;
 
         public RunWorld(int seed, Action<SoundCue> sound)
         {
@@ -45,12 +45,12 @@ namespace PixelSurvival
             Enemies = new EnemyManager(random);
             Events = new EventManager(random);
             Player = new Player(Platforms.Starter);
-            lastScored = Platforms.Starter;
+            Platforms.Starter.Visit();
             damage = Damage;
             collapse = Collapse;
             impact = Impact;
             addScore = AddScore;
-            Boss = new BossEncounter(seed ^ 0x75C4, sound, impact, damage);
+            Boss = new BossEncounter(seed ^ 0x75C4, sound, impact, damage, addScore);
         }
 
         public void Tick(float dt, RunInput input)
@@ -64,6 +64,7 @@ namespace PixelSurvival
             }
             Time += dt;
             DamageFlash = Mathf.Max(0, DamageFlash - dt);
+            ScoreFlash = Mathf.Max(0, ScoreFlash - dt);
             Difficulty difficulty = Difficulty;
             if (Platforms.SpecialsUnlocked) Events.Tick(dt, Time, difficulty);
             Platforms.Tick(dt, Time, difficulty, Events.Active, collapse);
@@ -78,26 +79,37 @@ namespace PixelSurvival
             {
                 sound(Player.Bounced ? SoundCue.Jump : SoundCue.Land);
                 Burst(new Vector2(Player.X, Player.Feet - 2), Player.Bounced ? 12 : 5, Player.Bounced ? 2 : 0, 92);
-                if (Player.Ground != null && Player.Ground != lastScored)
-                {
-                    lastScored = Player.Ground;
-                    bonus += 10;
-                }
+                ScoreLanding(Player.Landing);
             }
+            if (Player.FakePlatformsBroken > 0) AddScore(Player.FakePlatformsBroken * GameTuning.FakePlatformPoints);
             if (Player.Ground?.Kind == PlatformKind.Spikes) Damage();
             bool beamsWereUnlocked = Boss.BeamsUnlocked;
             Boss.Tick(dt, Player, Platforms);
             if (!beamsWereUnlocked && Boss.BeamsUnlocked)
                 Enemies.ScheduleFirst(Time + GameTuning.BossBeamDelay);
             Items.Tick(dt, Time, input, Player, Platforms, Enemies, sound, impact, addScore);
-            if (Boss.Doro.Visible) Enemies.DelayNext(Time + GameTuning.DoroBeamGrace);
+            if (Boss.HoldsBackBeams) Enemies.DelayNext(Time + GameTuning.MiniBossBeamGrace);
             if (Boss.BeamsUnlocked) Enemies.Tick(dt, Time, difficulty, Player, damage, sound);
             TickParticles(dt);
             if (Player.Health <= 0) Finish(EndReason.NoHealth);
             else if (Player.Feet > GameTuning.DeathLine) Finish(EndReason.Void);
         }
 
-        void AddScore(int points) => bonus += points;
+        void ScoreLanding(Platform platform)
+        {
+            if (!platform.Visit() || platform.Kind == PlatformKind.Spikes) return;
+            int points = platform.Kind is PlatformKind.Normal or PlatformKind.Relay
+                ? GameTuning.NormalPlatformPoints : GameTuning.SpecialPlatformPoints;
+            AddScore(points);
+        }
+
+        void AddScore(int points)
+        {
+            Score += points;
+            LatestPoints = points;
+            ScoreFlash = .66f;
+        }
+
         void Finish(EndReason reason)
         {
             End = reason;

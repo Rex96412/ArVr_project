@@ -247,9 +247,8 @@ namespace PixelSurvival
             {
                 if (platform.Gone || platform.Kind != PlatformKind.Fake) continue;
                 float contact = Collision.SegmentHit(from, to, platform.Bounds, CrateRadius);
-                if (float.IsPositiveInfinity(contact) || contact > first) continue;
-                platform.Gone = true;
-                score(40);
+                if (float.IsPositiveInfinity(contact) || contact > first || !platform.BreakFake()) continue;
+                score(GameTuning.FakePlatformPoints);
                 impact(Vector2.Lerp(from, to, contact), 3);
                 sound(SoundCue.Impact);
             }
@@ -283,7 +282,6 @@ namespace PixelSurvival
                 box.TiltDirection *= -.38f;
                 box.CanInterrupt = false;
                 enemies.Interrupt();
-                score(180);
                 impact(box.Position, 2);
                 sound(SoundCue.Impact);
                 return false;

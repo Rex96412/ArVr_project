@@ -99,25 +99,35 @@ namespace PixelSurvival
             Color top = p.Kind switch {
                 PlatformKind.Relay => Mint, PlatformKind.Spikes => Danger, PlatformKind.Swift => Hex(0x7BD0FF),
                 PlatformKind.Shrink => Hex(0xF6A4F3), PlatformKind.Grow => Hex(0xA8EB83), PlatformKind.Crumble => Hex(0xEEA671),
-                PlatformKind.Bounce => Gold, PlatformKind.Fake => Hex(0x9AB4AF), _ => Hex(0x81CBB7)
+                PlatformKind.Bounce => Gold, PlatformKind.Fake => Hex(0xEBA2FF), _ => Hex(0x81CBB7)
             };
             float y = Mathf.Round(p.Y);
             float shake = p.Crumbling && Mathf.Floor(clock * 36) % 2 == 0 ? 2 : 0;
             float left = Mathf.Round(Mathf.Max(23, p.Left)), right = Mathf.Round(Mathf.Min(697, p.Right));
             float w = right - left;
             if (w <= 0) return;
-            bool warning = p.Remaining < GameTuning.RelayWarning && p.Kind == PlatformKind.Relay;
-            if (warning && Mathf.Floor(clock * 10) % 2 == 0) top = Hex(0xEAB06E);
-            draw.Fill(left, y + 3, w, 15 + shake, Hex(0x130C20));
+            bool warning = p.IsAboutToDisappear;
+            bool brightWarning = warning && Mathf.FloorToInt(clock * 12) % 2 == 0;
+            if (p.Visited) top = Color.Lerp(top, Panel, .53f);
+            if (brightWarning) top = Hex(0xFFB761);
             Color bodyTint = p.SpellTint switch {
                 1 => Hex(0xD78BFF), 2 => Hex(0xFFAE77), 3 => Hex(0x84B2FF), _ => top
             };
-            draw.Fill(left + 2, y + 3 + shake, w - 4, 10, Color.Lerp(Panel, bodyTint, p.SpellTint == 0 ? .25f : .63f));
-            draw.Fill(left + 1, y, w - 2, 3, top);
-            for (float x = left + 8; x < right - 5; x += 15)
+            if (p.SpellTint != 0 && p.Visited) bodyTint = Color.Lerp(bodyTint, Panel, .55f);
+            if (brightWarning) bodyTint = top;
+            bool fake = p.Kind == PlatformKind.Fake;
+            draw.Fill(left, y + 3, w, 15 + shake, fake ? Fade(Hex(0x28162F), .55f) : Hex(0x130C20));
+            if (fake) DrawFakePlatform(left, right, y, top);
+            else
             {
-                draw.Fill(x, y + 6, 6, 2, Fade(top, .53f));
-                draw.Fill(x + 4, y + 8, 2, 2, Fade(top, .36f));
+                draw.Fill(left + 2, y + 3 + shake, w - 4, 10,
+                    Color.Lerp(Panel, bodyTint, brightWarning ? .78f : p.SpellTint == 0 ? .25f : .63f));
+                draw.Fill(left + 1, y, w - 2, brightWarning ? 4 : 3, top);
+                for (float x = left + 8; x < right - 5; x += 15)
+                {
+                    draw.Fill(x, y + 6, 6, 2, Fade(top, .53f));
+                    draw.Fill(x + 4, y + 8, 2, 2, Fade(top, .36f));
+                }
             }
 
             if (p.Kind == PlatformKind.Spikes)
@@ -152,12 +162,30 @@ namespace PixelSurvival
                 float life = Mathf.Clamp01(p.Remaining / GameTuning.RelayLifetime);
                 if (warning) draw.Fill(left + 7, y + 14, Mathf.Max(0, (w - 14) * life * 3), 2, top);
             }
-            if (p.Kind == PlatformKind.Fake && w > 28)
-                draw.Fill(left + w / 2 - 2, y + 7, 4, 3, Fade(Pink, .48f));
             if (debug)
             {
                 draw.Outline(new Rect(left, p.Y, w, 14), Pale);
                 draw.Text($"{p.Kind} {p.Direction * p.Speed:0}", new Rect(left, y - 17, 160, 15), 11, Pale);
+            }
+        }
+
+        void DrawFakePlatform(float left, float right, float y, Color color)
+        {
+            for (float x = left + 1; x < right; x += 12)
+                draw.Fill(x, y, Mathf.Min(7, right - x), 3, color);
+            for (float x = left + 6; x < right - 7; x += 20)
+            {
+                draw.Fill(x, y + 5, 2, 7, Fade(color, .66f));
+                draw.Fill(x + 2, y + 7, 2, 3, Fade(color, .76f));
+                draw.Fill(x + 4, y + 5, 2, 7, Fade(color, .66f));
+            }
+            if (right - left < 42) return;
+            float mid = Mathf.Round((left + right) * .5f);
+            draw.Fill(mid - 7, y + 4, 14, 12, Ink);
+            for (int i = -3; i <= 3; i++)
+            {
+                draw.Fill(mid + i, y + 9 + i, 2, 2, color);
+                draw.Fill(mid - i, y + 9 + i, 2, 2, color);
             }
         }
 

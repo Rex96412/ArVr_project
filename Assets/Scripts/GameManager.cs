@@ -6,6 +6,7 @@ namespace PixelSurvival
 {
     public sealed class GameManager : MonoBehaviour
     {
+        const string BestScoreKey = "pixel-survival.platform-best";
         PixelDraw draw;
         ArenaView arena;
         InterfaceView ui;
@@ -31,7 +32,7 @@ namespace PixelSurvival
             if (GetComponent<AudioListener>() == null) gameObject.AddComponent<AudioListener>();
             audioEngine = new ChiptuneAudio(gameObject.AddComponent<AudioSource>());
             toggleSound = ToggleSound;
-            BestScore = PlayerPrefs.GetInt("pixel-survival.best", 0);
+            BestScore = PlayerPrefs.GetInt(BestScoreKey, 0);
             draw = new PixelDraw();
             arena = new ArenaView(draw);
             ui = new InterfaceView(draw);
@@ -121,7 +122,7 @@ namespace PixelSurvival
                 if (World.Score > BestScore)
                 {
                     BestScore = World.Score;
-                    PlayerPrefs.SetInt("pixel-survival.best", BestScore);
+                    PlayerPrefs.SetInt(BestScoreKey, BestScore);
                     PlayerPrefs.Save();
                 }
                 ClearInput();

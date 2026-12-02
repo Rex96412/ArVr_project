@@ -39,6 +39,8 @@ namespace PixelSurvival
 
         public void Summon(Player player, int count)
         {
+            Attacks = 0;
+            explosionAge = 0;
             AttackLimit = count;
             Vector2 perch = ChoosePerch(player);
             Face(player.X - perch.x);

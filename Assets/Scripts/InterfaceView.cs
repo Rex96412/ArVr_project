@@ -38,7 +38,7 @@ namespace PixelSurvival
             Label("Find your", 754, 98, 340, 53, 48, Pale, false, true);
             Label("next foothold.", 754, 149, 356, 56, 48, Pale, false, true);
             Label("Keep moving as the platforms shift.", 757, 223, 351, 20, 18, Muted, false);
-            Label($"Doro arrives at {GameTuning.DoroScore} points.", 757, 247, 351, 20, 18, Muted, false);
+            Label($"Mini-bosses alternate every {GameTuning.MiniBossInterval} pts.", 757, 247, 351, 20, 18, Muted, false);
 
             draw.Fill(756, 294, 356, 229, Panel);
             draw.Outline(new Rect(756, 294, 356, 229), Edge);
@@ -76,6 +76,9 @@ namespace PixelSurvival
             Label(Clock(world?.Time ?? 0), 192, 28, 112, 37, 25, Pale, true, true);
             Label("SCORE", 343, 13, 113, 17, 12, Muted, true, true);
             Label((world?.Score ?? 0).ToString("000000"), 342, 28, 129, 37, 25, Gold, true, true);
+            if (world != null && world.ScoreFlash > 0)
+                Label($"+{world.LatestPoints}", 434, 33, 36, 28, 13, Fade(Mint, Mathf.Clamp01(world.ScoreFlash * 4)),
+                    true, true, TextAnchor.MiddleRight);
             Label("PACE", 489, 13, 93, 17, 12, Muted, true, true);
             int pace = world?.Difficulty.Level ?? 1;
             for (int i = 0; i < 6; i++)
@@ -141,9 +144,9 @@ namespace PixelSurvival
         {
             Card(new Rect(111, 127, 498, 494));
             Center("How to play", 149, 57, 45, Pale, false, true);
-            Center("Jump between relays. Their edges blink before they fade.", 220, 20, 17, Muted, false);
-            Center("A dashed beam warning gives you time to move.", 245, 20, 17, Muted, false);
-            Center("Throw crates to interrupt a beam or expose a fake.", 270, 20, 17, Muted, false);
+            Center("First landings score +5 on normal and +10 on special platforms.", 220, 20, 16, Muted, false);
+            Center("Visited platforms dim. Flashing platforms are about to vanish.", 245, 20, 16, Muted, false);
+            Center("Break a dashed purple fake platform for +10.", 270, 20, 16, Muted, false);
             Control("A / D  or  ← →", "Move", 151, 317, 418);
             Control("SPACE / W / ↑", "Jump", 151, 354, 418);
             Control("E", "Pick up crate", 151, 391, 418);

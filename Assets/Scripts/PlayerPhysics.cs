@@ -17,6 +17,8 @@ namespace PixelSurvival
         public int Facing = 1, Health = GameTuning.MaxHealth;
         public bool HasCrate, Jumped, Landed, Bounced;
         public Platform Ground;
+        public Platform Landing { get; private set; }
+        public int FakePlatformsBroken { get; private set; }
         public Rect Bounds => new Rect(X - HalfWidth, Feet - Height, HalfWidth * 2, Height);
 
         public Player(Platform start)
@@ -30,6 +32,8 @@ namespace PixelSurvival
         public void Tick(float dt, RunInput input, List<Platform> platforms)
         {
             Jumped = Landed = Bounced = false;
+            Landing = null;
+            FakePlatformsBroken = 0;
             AnimationClock += dt;
             PickupClock = Mathf.Max(0, PickupClock - dt);
             Invulnerability = Mathf.Max(0, Invulnerability - dt);
@@ -58,24 +62,27 @@ namespace PixelSurvival
             }
             if (Vy < 0) return;
 
+            var from = new Vector2(oldX, oldFeet);
+            var to = new Vector2(X, Feet);
             Platform hit = null;
+            float first = float.PositiveInfinity;
             foreach (var platform in platforms)
             {
-                if (platform.Gone || oldFeet > platform.Y || Feet < platform.Y) continue;
-                float fraction = Mathf.InverseLerp(oldFeet, Feet, platform.Y);
-                float atX = Mathf.Lerp(oldX, X, fraction);
-                float center = Mathf.Lerp(platform.PreviousX, platform.X, fraction);
-                float half = Mathf.Lerp(platform.PreviousWidth, platform.Width, fraction) / 2;
-                if (atX + HalfWidth <= center - half || atX - HalfWidth >= center + half) continue;
-                if (platform.Kind == PlatformKind.Fake)
-                {
-                    platform.Gone = true;
-                    continue;
-                }
-                if (hit == null || platform.Y < hit.Y) hit = platform;
+                if (platform.Kind == PlatformKind.Fake) continue;
+                float contact = Collision.TopContact(from, to, HalfWidth, platform);
+                if (contact >= first) continue;
+                first = contact;
+                hit = platform;
+            }
+            foreach (var platform in platforms)
+            {
+                if (platform.Kind != PlatformKind.Fake || platform.Gone) continue;
+                float contact = Collision.TopContact(from, to, HalfWidth, platform);
+                if (contact < first && platform.BreakFake()) FakePlatformsBroken++;
             }
 
             if (hit == null) return;
+            Landing = hit;
             Feet = hit.Y;
             Landed = true;
             hit.Trigger();
