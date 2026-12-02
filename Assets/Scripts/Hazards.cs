@@ -161,7 +161,8 @@ namespace PixelSurvival
         float next = 3;
 
         public void Tick(float dt, float time, RunInput input, Player player, PlatformManager platforms,
-            EnemyManager enemies, Action<SoundCue> sound, Action<Vector2, int> impact, Action<int> score)
+            EnemyManager enemies, Action<SoundCue> sound, Action<Vector2, int> impact, Action<int> score,
+            PenguinEnemyManager penguins = null)
         {
             if (Pickup != null)
             {
@@ -219,14 +220,14 @@ namespace PixelSurvival
 
             for (int i = Projectiles.Count - 1; i >= 0; i--)
             {
-                if (!MoveCrate(Projectiles[i], dt, platforms.Active, enemies, sound, impact, score)) continue;
+                if (!MoveCrate(Projectiles[i], dt, platforms.Active, enemies, sound, impact, score, penguins)) continue;
                 if (Pickup == null) next = time + 2.5f;
                 Projectiles.RemoveAt(i);
             }
         }
 
         bool MoveCrate(ThrownCrate box, float dt, List<Platform> platforms, EnemyManager enemies,
-            Action<SoundCue> sound, Action<Vector2, int> impact, Action<int> score)
+            Action<SoundCue> sound, Action<Vector2, int> impact, Action<int> score, PenguinEnemyManager penguins)
         {
             Vector2 from = box.Position;
             box.Velocity.y = Mathf.Min(850, box.Velocity.y + GameTuning.CrateGravity * dt);
@@ -239,6 +240,11 @@ namespace PixelSurvival
             var enemy = enemies.Active;
             float enemyHit = box.CanInterrupt && enemy != null && enemy.Phase != BeamPhase.Retreat
                 ? Collision.SegmentHit(from, to, enemy.Body, CrateRadius) : float.PositiveInfinity;
+            PenguinShooter penguin = null;
+            float penguinHit = box.CanInterrupt && penguins != null
+                ? penguins.CrateContact(from, to, CrateRadius, out penguin) : float.PositiveInfinity;
+            bool hitsPenguin = penguinHit < enemyHit;
+            enemyHit = Mathf.Min(enemyHit, penguinHit);
             Platform target = null;
             float first = enemyHit;
             Vector2 radius = new Vector2(0, CrateRadius);
@@ -289,7 +295,8 @@ namespace PixelSurvival
                 box.Velocity.y = Mathf.Min(box.Velocity.y, -90);
                 box.TiltDirection *= -.38f;
                 box.CanInterrupt = false;
-                enemies.Interrupt();
+                if (hitsPenguin) penguin.KnockDown();
+                else enemies.Interrupt();
                 impact(box.Position, 2);
                 sound(SoundCue.Impact);
                 return false;
