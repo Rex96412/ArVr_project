@@ -182,13 +182,13 @@ namespace PixelSurvival
         }
 
         public Vector2? Preview(Player player, Vector2 aim, List<Platform> platforms, EnemyManager enemies,
-            List<Vector2> dots)
+            List<Vector2> dots, BossEncounter boss = null)
         {
             dots.Clear();
             var box = Launch(player, aim);
             for (int step = 1; step <= 240; step++)
             {
-                if (MoveCrate(box, GameTuning.Step, platforms, enemies, null, null, null, out var landing, preview: true))
+                if (MoveCrate(box, GameTuning.Step, platforms, enemies, null, null, null, out var landing, boss: boss, preview: true))
                 {
                     dots.Add(box.Position);
                     return landing;
@@ -200,7 +200,7 @@ namespace PixelSurvival
 
         public void Tick(float dt, float time, RunInput input, Player player, PlatformManager platforms,
             EnemyManager enemies, Action<SoundCue> sound, Action<Vector2, int> impact, Action<int> score,
-            PenguinEnemyManager penguins = null)
+            PenguinEnemyManager penguins = null, BossEncounter boss = null)
         {
             bool freshSpawns = platforms.SpawnBatch != lastSpawnBatch;
             lastSpawnBatch = platforms.SpawnBatch;
@@ -248,7 +248,7 @@ namespace PixelSurvival
 
             for (int i = Projectiles.Count - 1; i >= 0; i--)
             {
-                if (!MoveCrate(Projectiles[i], dt, platforms.Active, enemies, sound, impact, score, out _, penguins)) continue;
+                if (!MoveCrate(Projectiles[i], dt, platforms.Active, enemies, sound, impact, score, out _, penguins, boss)) continue;
                 if (Pickup == null) next = time + GameTuning.CrateRespawnDelay;
                 Projectiles.RemoveAt(i);
             }
@@ -258,7 +258,7 @@ namespace PixelSurvival
 
         bool MoveCrate(ThrownCrate box, float dt, List<Platform> platforms, EnemyManager enemies,
             Action<SoundCue> sound, Action<Vector2, int> impact, Action<int> score, out Vector2? landing,
-            PenguinEnemyManager penguins = null, bool preview = false)
+            PenguinEnemyManager penguins = null, BossEncounter boss = null, bool preview = false)
         {
             landing = null;
             Vector2 from = box.Position;
@@ -281,8 +281,14 @@ namespace PixelSurvival
                 ? penguins.CrateContact(from, to, CrateRadius, out penguin) : float.PositiveInfinity;
             bool hitsPenguin = penguinHit < enemyHit;
             enemyHit = Mathf.Min(enemyHit, penguinHit);
+            BossCrateTarget bossTarget = BossCrateTarget.None;
+            float bossHit = box.CanInterrupt && boss != null
+                ? boss.CrateContact(from, to, CrateRadius, preview, out bossTarget) : float.PositiveInfinity;
+            bool hitsBoss = bossHit < enemyHit;
+            enemyHit = Mathf.Min(enemyHit, bossHit);
             Platform target = null;
-            float first = Mathf.Min(enemyHit, wallHit);
+            float shieldHit = boss?.ShieldContact(from, to, CrateRadius, preview) ?? float.PositiveInfinity;
+            float first = Mathf.Min(shieldHit, Mathf.Min(enemyHit, wallHit));
             Vector2 radius = new Vector2(0, CrateRadius);
             foreach (var platform in platforms)
             {
@@ -335,6 +341,18 @@ namespace PixelSurvival
                 return true;
             }
 
+            if (!float.IsPositiveInfinity(shieldHit) && shieldHit <= enemyHit && shieldHit <= wallHit)
+            {
+                var point = Vector2.Lerp(from, to, shieldHit);
+                box.Position = point;
+                if (preview) return true;
+                boss.ReflectCrate(box, shieldHit, dt);
+                Vector2 onBubble = boss.ShieldCenter + (box.Position - boss.ShieldCenter).normalized * BossEncounter.ShieldRadius;
+                impact(onBubble, 2);
+                sound(SoundCue.Impact);
+                return false;
+            }
+
             if (enemyHit < wallHit)
             {
                 box.Position = Vector2.Lerp(from, to, enemyHit);
@@ -343,7 +361,8 @@ namespace PixelSurvival
                 box.Velocity.y = Mathf.Min(box.Velocity.y, -90);
                 box.TiltDirection *= -.38f;
                 box.CanInterrupt = false;
-                if (hitsPenguin) penguin.KnockDown();
+                if (hitsBoss) boss.HitWithCrate(bossTarget);
+                else if (hitsPenguin) penguin.KnockDown();
                 else
                 {
                     enemies.Interrupt();

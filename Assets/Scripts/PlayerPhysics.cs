@@ -140,6 +140,22 @@ namespace PixelSurvival
 
     public static class Collision
     {
+        public static Platform FirstTopSurface(Vector2 from, Vector2 to, float halfWidth, List<Platform> platforms,
+            out float first)
+        {
+            Platform surface = null;
+            first = float.PositiveInfinity;
+            foreach (var platform in platforms)
+            {
+                if (platform.Kind == PlatformKind.Fake) continue;
+                float contact = TopContact(from, to, halfWidth, platform);
+                if (contact >= first) continue;
+                first = contact;
+                surface = platform;
+            }
+            return surface;
+        }
+
         public static float TopContact(Vector2 fromFeet, Vector2 toFeet, float width, Platform surface)
         {
             if (surface.Gone || toFeet.y <= fromFeet.y || fromFeet.y > surface.Y || toFeet.y < surface.Y)

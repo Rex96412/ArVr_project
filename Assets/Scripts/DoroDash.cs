@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace PixelSurvival
 {
-    public enum DoroMotion { Hidden, Arriving, Repositioning, Warning, Dashing, Docking, Cracking, Falling, Defeat }
+    public enum DoroMotion { Hidden, Arriving, Repositioning, Warning, Dashing, Docking, Cracking, Falling, Defeat, Stunned }
 
     public sealed class DoroDash
     {
@@ -29,6 +29,9 @@ namespace PixelSurvival
         public float Progress => duration > 0 ? Mathf.Clamp01(Age / duration) : 0;
         public float ExplosionProgress => Mathf.Clamp01(explosionAge / .64f);
         public bool Visible => Motion != DoroMotion.Hidden;
+        public bool CanBeStunned => Visible && Motion is not (DoroMotion.Falling or DoroMotion.Defeat);
+        public float StunRemaining { get; private set; }
+        public Rect Body => new Rect(Feet.x - 28, Feet.y - 62, 56, 42);
 
         public DoroDash(Action<SoundCue> play, Action<Vector2, int> burst, Action damage)
         {
@@ -37,9 +40,23 @@ namespace PixelSurvival
             this.damage = damage;
         }
 
+        public void Hide()
+        {
+            StunRemaining = 0;
+            Begin(DoroMotion.Hidden, 0);
+        }
+
+        public void HitWithCrate()
+        {
+            if (!CanBeStunned) return;
+            StunRemaining = GameTuning.MiniBossStunSeconds;
+            Begin(DoroMotion.Stunned, 0);
+        }
+
         public void Summon(Player player, int count)
         {
             Attacks = 0;
+            StunRemaining = 0;
             explosionAge = 0;
             AttackLimit = count;
             Vector2 perch = ChoosePerch(player);
@@ -52,6 +69,17 @@ namespace PixelSurvival
         public bool Tick(float dt, Player player, List<Platform> platforms)
         {
             if (!Visible) return false;
+            if (Motion == DoroMotion.Stunned)
+            {
+                StunRemaining = Mathf.Max(0, StunRemaining - dt);
+                if (StunRemaining <= 0)
+                {
+                    if (Attacks >= AttackLimit) Dock(platforms);
+                    else if (DashArea.Contains(PlatformPosition - Vector2.up * RideHeight)) Warn(player);
+                    else StartMove(DoroMotion.Repositioning, ChoosePerch(player), .82f);
+                }
+                return false;
+            }
             Age += dt;
             if (Motion is DoroMotion.Falling or DoroMotion.Defeat) explosionAge += dt;
 

@@ -983,8 +983,20 @@ public static class GameplayChecks
             bool isDoro = wave % 2 == 1;
             int threshold = thresholds[wave];
             Check(world.Boss.NextMiniBossScore == threshold, "Cow first appears at 250, Doro at 700, then every 400 points.");
-            if (world.Score < threshold) EarnFixtureScore(world, threshold);
+            if (world.BossProgressScore < threshold) EarnFixtureScore(world, threshold + world.Boss.PatrickBonus);
             TickProtected();
+            if (wave == 2)
+            {
+                Check(world.Boss.Stage == BossStage.PatrickSummoning, "Patrick's 1000-point visit precedes this Cow.");
+                for (int i = 0; i < 120 * 9 && world.Boss.Stage != BossStage.PatrickFight; i++) TickProtected();
+                Check(world.Boss.Patrick.Visible, "Patrick finds a platform during the summon.");
+                int progress = world.BossProgressScore;
+                for (int hit = 0; hit < PatrickBoss.MaxHealth; hit++) world.Boss.Patrick.HitWithCrate();
+                Check(world.LatestPoints == 400 && world.Score == progress + 400 && world.BossProgressScore == progress,
+                    "Patrick's reward changes the displayed score while preserving boss progress.");
+                for (int i = 0; i < 120 * 4 && world.Boss.Stage == BossStage.PatrickFight; i++) TickProtected();
+                TickProtected();
+            }
             Check(world.Boss.Stage == (isDoro ? BossStage.DoroPursuit : BossStage.Summoning),
                 "Cow and Doro alternate when each threshold is crossed.");
 

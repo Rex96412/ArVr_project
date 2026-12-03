@@ -119,10 +119,10 @@ namespace PixelSurvival
             Frame(Atlas, col, row, 5, rect, flip);
         }
 
-        public void Frame(Texture2D atlas, int col, int row, int rowCount, Rect rect, bool flip = false)
+        public void Frame(Texture2D atlas, int col, int row, int rowCount, Rect rect, bool flip = false, int columns = 6)
         {
             if (!Painting || atlas == null) return;
-            const float cell = 1f / 6;
+            float cell = 1f / columns;
             GUI.DrawTextureWithTexCoords(rect, atlas, new Rect((col + (flip ? 1 : 0)) * cell,
                 (rowCount - 1 - row) / (float)rowCount, flip ? -cell : cell, 1f / rowCount));
         }

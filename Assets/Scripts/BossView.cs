@@ -7,7 +7,7 @@ namespace PixelSurvival
     {
         static readonly Color Violet = Hex(0xDA9BFF), Electric = Hex(0xA777FC);
         readonly PixelDraw draw;
-        readonly Texture2D shipAtlas, cowAtlas, doroAtlas, doroHoverAtlas, dragonLaughAtlas;
+        readonly Texture2D shipAtlas, cowAtlas, doroAtlas, doroHoverAtlas, dragonLaughAtlas, shieldAtlas, patrickAtlas, stunStarsAtlas;
 
         public BossView(PixelDraw draw)
         {
@@ -17,6 +17,9 @@ namespace PixelSurvival
             doroAtlas = LoadAtlas("DoroAtlas");
             doroHoverAtlas = LoadAtlas("DoroHoverAtlas");
             dragonLaughAtlas = LoadAtlas("DragonLaughAtlas");
+            shieldAtlas = LoadAtlas("BossBubbleAtlas");
+            patrickAtlas = LoadAtlas("PatrickAtlas");
+            stunStarsAtlas = LoadAtlas("StunStarsAtlas");
         }
 
         static Texture2D LoadAtlas(string resource)
@@ -40,6 +43,7 @@ namespace PixelSurvival
                 Vector2 p = boss.ShipPosition;
                 draw.Frame(shipAtlas, boss.ShipFrame, boss.ShipRow, 5,
                     new Rect(Mathf.Round(p.x) - 84, p.y - 92, 168, 168));
+                DrawShield(boss, debug);
                 if (boss.SnapFlash > 0)
                 {
                     float spread = 15 + (1 - boss.SnapFlash) * 29;
@@ -51,8 +55,59 @@ namespace PixelSurvival
                     draw.Spark(p.x - 31, p.y + 18, 6 + (int)(boss.PoundShake * 6), Fade(Gold, boss.PoundShake));
             }
 
-            if (boss.Cow.Visible) DrawCow(boss.Cow, debug);
-            if (boss.Doro.Visible) DrawDoro(boss.Doro, debug);
+            if (boss.Cow.Visible)
+            {
+                DrawCow(boss.Cow, debug);
+                DrawStunStars(boss.Cow.Feet - new Vector2(0, 59), boss.Cow.StunRemaining);
+            }
+            if (boss.Doro.Visible)
+            {
+                DrawDoro(boss.Doro, debug);
+                DrawStunStars(new Vector2(boss.Doro.Feet.x, boss.Doro.Body.yMin - 12), boss.Doro.StunRemaining);
+            }
+            if (boss.Patrick.Visible)
+            {
+                DrawPatrick(boss.Patrick, debug);
+                DrawStunStars(boss.Patrick.Center - new Vector2(0, 54), boss.Patrick.StunRemaining);
+            }
+        }
+
+        void DrawStunStars(Vector2 center, float remaining)
+        {
+            if (remaining <= 0) return;
+            int frame = (int)((GameTuning.MiniBossStunSeconds - remaining) * 10) % 4;
+            const float width = 57, height = width * 66 / 108;
+            var bounds = new Rect(Mathf.Round(center.x) - width / 2, Mathf.Round(center.y) - height / 2, width, height);
+            draw.Frame(stunStarsAtlas, frame, 0, 1, bounds, columns: 4);
+        }
+
+        void DrawShield(BossEncounter boss, bool debug)
+        {
+            Vector2 center = boss.ShieldCenter;
+            // The six steady frames have a 60-pixel radius inside each 140-pixel cell.
+            const float visualHalf = BossEncounter.ShieldRadius * (70f / 60f);
+            var bounds = new Rect(Mathf.Round(center.x) - visualHalf, Mathf.Round(center.y) - visualHalf,
+                2 * visualHalf, 2 * visualHalf);
+            Color old = GUI.color;
+            bool opening = boss.VisitTime < .3f;
+            float flash = Mathf.Clamp01(boss.ShieldFlash / .24f);
+            GUI.color = Fade(Color.white, opening ? .42f : Mathf.Lerp(.77f, 1, flash));
+            draw.Frame(shieldAtlas, (int)(boss.VisitTime * 7) % 6, 1, 2, bounds);
+            if (opening)
+            {
+                GUI.color = Fade(Color.white, 1);
+                draw.Frame(shieldAtlas, Mathf.Min(5, (int)(boss.VisitTime * 20)), 0, 2, bounds);
+            }
+            GUI.color = old;
+            if (debug)
+            {
+                for (int i = 0; i < 40; i++)
+                {
+                    float t = i * 2 * Mathf.PI / 40;
+                    Vector2 p = center + new Vector2(Mathf.Cos(t), Mathf.Sin(t)) * BossEncounter.ShieldRadius;
+                    draw.Fill(Mathf.Round(p.x), Mathf.Round(p.y), 2, 2, Mint);
+                }
+            }
         }
 
         public void DrawPlayerLaugh(Player player, float progress)
@@ -66,11 +121,16 @@ namespace PixelSurvival
 
         public void Banner(BossEncounter boss)
         {
+            if (boss.Patrick.Visible)
+            {
+                DrawPatrickHealth(boss.Patrick);
+                return;
+            }
             string title = boss.Stage switch {
                 BossStage.PlatformSpell when boss.ShipRow == 2 => "UFO BOSS  /  DEPARTING",
                 BossStage.PlatformSpell when boss.ShowingSpell => $"PLATFORM SPELL  {Mathf.Clamp(boss.SpellsCompleted + (boss.SpellLanded ? 0 : 1), 1, boss.SpellCount)}/{boss.SpellCount}",
                 BossStage.PlatformSpell => "UFO BOSS  /  PLATFORM SPELLS",
-                BossStage.Summoning => "UFO BOSS  /  SUMMONING",
+                BossStage.Summoning or BossStage.PatrickSummoning or BossStage.PatrickFight => "UFO BOSS  /  SUMMONING",
                 BossStage.Retaliation => boss.BeamsUnlocked ? "LASER ROBOTS ACTIVATED" : "UFO BOSS  /  RETALIATION",
                 BossStage.Pursuit => boss.Cow.FallingIntoVoid ? "NIU LAI  /  MISSED THE LANDING" : "NIU LAI  /  DODGE THE POUNCE",
                 BossStage.DoroPursuit => boss.Doro.Motion is DoroMotion.Docking or DoroMotion.Cracking or DoroMotion.Falling or DoroMotion.Defeat
@@ -84,6 +144,46 @@ namespace PixelSurvival
             draw.Fill(box.x + 1, box.y + 1, 3, box.height - 2, Electric);
             draw.Fill(box.xMax - 4, box.y + 1, 3, box.height - 2, Electric);
             draw.Text(title, box, 14, Violet, true, true, TextAnchor.MiddleCenter);
+        }
+
+        void DrawPatrickHealth(PatrickBoss patrick)
+        {
+            var panel = new Rect(235, 91, 250, 39);
+            draw.Fill(panel, Fade(Ink, .95f));
+            draw.Outline(panel, Pink);
+            draw.Text("PATRICK", new Rect(245, 92, 91, 36), 14, Pale, true, true, TextAnchor.MiddleCenter);
+            for (int i = 0; i < PatrickBoss.MaxHealth; i++)
+            {
+                var bar = new Rect(342 + 45 * i, 103, 39, 15);
+                bool full = i < patrick.Health;
+                draw.Fill(bar, full ? Pink : Hex(0x362539));
+                draw.Outline(bar, full ? Pale : Hex(0x734D68));
+                if (full) draw.Fill(bar.x + 3, bar.y + 3, bar.width - 6, 2, Fade(Pale, .72f));
+            }
+        }
+
+        void DrawPatrick(PatrickBoss patrick, bool debug)
+        {
+            bool hurt = patrick.Hurt > 0;
+            var pose = patrick.Motion switch {
+                PatrickMotion.Stunned => (3, hurt ? 1 : 2),
+                PatrickMotion.Walking => (1, (int)(patrick.Age * 11) % 4),
+                PatrickMotion.Jumping => (0, 0),
+                PatrickMotion.Spinning => (2, (int)(patrick.Age * 17) % 4),
+                _ => (5, Frame(patrick.Age / PatrickBoss.DefeatSeconds, 4))
+            };
+            const float size = 112;
+            Vector2 center = patrick.Center;
+            if (patrick.Motion is PatrickMotion.Walking or PatrickMotion.Jumping or PatrickMotion.Stunned)
+                center.y += PatrickBoss.StandHeight - size * (103f / 116 - .5f);
+            draw.Frame(patrickAtlas, pose.Item2, pose.Item1, 6,
+                new Rect(Mathf.Round(center.x) - size / 2, Mathf.Round(center.y) - size / 2, size, size),
+                patrick.Motion != PatrickMotion.Spinning && patrick.Facing < 0, columns: 4);
+            if (debug && patrick.Health > 0)
+            {
+                float radius = PatrickBoss.Radius;
+                draw.Outline(new Rect(patrick.Center.x - radius, patrick.Center.y - radius, 2 * radius, 2 * radius), Pink);
+            }
         }
 
         void Spell(BossEncounter boss)
@@ -167,8 +267,8 @@ namespace PixelSurvival
 
         void DrawDoro(DoroDash doro, bool debug)
         {
-            if (doro.Motion == DoroMotion.Warning) DrawDashWarning(doro);
-            else if (doro.Motion == DoroMotion.Dashing)
+            if (doro.Motion == DoroMotion.Warning && doro.StunRemaining <= 0) DrawDashWarning(doro);
+            else if (doro.Motion == DoroMotion.Dashing && doro.StunRemaining <= 0)
             {
                 Vector2 center = doro.Feet - Vector2.up * DoroDash.RideHeight;
                 Vector2 back = Vector2.Lerp(doro.RouteStart, doro.RouteEnd, Mathf.Max(0, doro.Progress - .16f));
@@ -196,7 +296,7 @@ namespace PixelSurvival
                 DoroMotion.Repositioning or DoroMotion.Docking => (1, (int)(doro.Age * 12) % 6),
                 DoroMotion.Warning => (2, 0),
                 DoroMotion.Dashing => (2, 2 + Frame(doro.Progress, 3)),
-                DoroMotion.Cracking => (3, 0),
+                DoroMotion.Stunned or DoroMotion.Cracking => (3, 0),
                 DoroMotion.Falling => (3, doro.Age < .13f ? 1 : 2),
                 DoroMotion.Defeat => (3, 3 + Frame(doro.Progress, 3)),
                 _ => (0, 5)

@@ -62,10 +62,15 @@ public static class TestShortcutChecks
         ended.Player.Health = 0;
         ended.Tick(GameTuning.Step, default);
         ended.AddTestScore();
-        Check(ended.Score == 0 && ended.AddTestPlatform(new Vector2(360, 450)) == null,
+        ended.AdvanceTestBoss();
+        Check(ended.Score == 0 && ended.Boss.Stage == BossStage.Waiting && ended.AddTestPlatform(new Vector2(360, 450)) == null,
             "Test tools do not alter a finished run.");
         var fresh = new RunWorld(42, _ => { });
         Check(fresh.Score == 0 && fresh.Platforms.Active.Count == 5, "Restart clears test points and platforms.");
+        fresh.AdvanceTestBoss();
+        fresh.AdvanceTestBoss();
+        Check(fresh.Boss.Stage == BossStage.Summoning && fresh.Score == 0 && fresh.BossProgressScore == 0,
+            "P advances encounter stages without changing the score.");
         Debug.Log("Test shortcuts passed: score encounters, instant placement, collision, bounds, three-platform FIFO, independent automatic budget and restart.");
     }
 

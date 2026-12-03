@@ -122,6 +122,7 @@ namespace PixelSurvival
             }
             if (State != ScreenState.Playing) return;
 
+            if (Input.GetKeyDown(KeyCode.P)) World.AdvanceTestBoss();
             if (Input.GetKeyDown(KeyCode.V)) World.AddTestScore();
 
             bool left = Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow);
@@ -189,7 +190,7 @@ namespace PixelSurvival
                     if (draw.Painting)
                     {
                         var landing = World.Items.Preview(World.Player, pointer, World.Platforms.Active,
-                            World.Enemies, crateGuide);
+                            World.Enemies, crateGuide, World.Boss);
                         arena.DrawCrateAim(crateGuide, landing, Time.unscaledTime);
                     }
                     if (draw.Click(aimArea))

@@ -4,11 +4,13 @@ using UnityEngine;
 
 namespace PixelSurvival
 {
-    public enum BossStage { Waiting, PlatformSpell, BetweenVisits, Summoning, Pursuit, PlayerLaugh, Retaliation, DoroPursuit }
+    public enum BossStage { Waiting, PlatformSpell, BetweenVisits, Summoning, Pursuit, PlayerLaugh, Retaliation, DoroPursuit, PatrickSummoning, PatrickFight }
+    public enum BossCrateTarget { None, Cow, Doro, Patrick }
     public enum PursuitMotion { Hidden, Arriving, Ready, Following, Warning, Attacking, Miss, Falling, Defeat }
 
     public sealed class BossEncounter
     {
+        public const float ShieldRadius = 114f;
         const float Entrance = .85f, ExitStart = 3.16f;
         const float CastOpening = 1.52f, CastWindup = .92f, CastAfterglow = .83f;
         const float LaughStart = GameTuning.BossFirstVisitSeconds - 2.65f;
@@ -24,13 +26,21 @@ namespace PixelSurvival
         readonly Action<Vector2, int> burst;
         readonly Action<int> awardPoints;
         int miniBossesStarted;
+        bool patrickStarted, patrickDefeated;
+        public int PatrickBonus { get; private set; }
+        bool PatrickIsNext => !patrickStarted && GameTuning.PatrickScore < NextMiniBossScore;
         public int NextMiniBossScore => miniBossesStarted == 0
             ? GameTuning.BossSummonScore
             : GameTuning.DoroScore + (miniBossesStarted - 1) * GameTuning.MiniBossInterval;
-        public bool HoldsBackBeams => Stage is BossStage.Summoning or BossStage.Pursuit or BossStage.PlayerLaugh or BossStage.DoroPursuit ||
+        public bool HoldsBackBeams => Stage is BossStage.Summoning or BossStage.Pursuit or BossStage.PlayerLaugh or BossStage.DoroPursuit
+            or BossStage.PatrickSummoning or BossStage.PatrickFight ||
             (Stage == BossStage.Retaliation && VisitTime < RetaliationSnapStart + 3 * SnapFrameSeconds);
         public BossStage Stage { get; private set; }
         public float VisitTime { get; private set; }
+        public Vector2 ShieldCenter => ShipPosition - new Vector2(0, 8);
+        Vector2 previousShieldCenter, previousCowCenter, previousDoroCenter;
+        bool cowWasTangible, doroWasTangible;
+        public float ShieldFlash { get; private set; }
         int waveIndex;
         public int SpellCount { get; private set; }
         public int SpellsCompleted { get; private set; }
@@ -38,14 +48,15 @@ namespace PixelSurvival
         public bool SpellLanded => ShowingSpell && CastTime >= CastWindup;
         public PlatformPursuit Cow { get; }
         public DoroDash Doro { get; }
+        public PatrickBoss Patrick { get; }
         public bool PlayerLaughing => Stage == BossStage.PlayerLaugh;
         public float PlayerLaughProgress => Mathf.Clamp01(VisitTime / GameTuning.PlayerLaughSeconds);
         public bool FreezesWorld => PlayerLaughing || (SpellLanded && CastTime < CastWindup + GameTuning.BossCastHitStop);
-        public bool ShowShip => Stage is BossStage.PlatformSpell or BossStage.Summoning or BossStage.Retaliation;
-        public bool ShowBanner => ShowShip || Stage is BossStage.Pursuit or BossStage.DoroPursuit;
+        public bool ShowShip => Stage is BossStage.PlatformSpell or BossStage.Summoning or BossStage.Retaliation or BossStage.PatrickSummoning;
+        public bool ShowBanner => ShowShip || Stage is BossStage.Pursuit or BossStage.DoroPursuit or BossStage.PatrickFight;
         public bool BeamsUnlocked { get; private set; }
         public float SnapFlash => Stage switch {
-            BossStage.Summoning => ImpactStrength(SummonSnapStart + 3 * SnapFrameSeconds, .32f),
+            BossStage.Summoning or BossStage.PatrickSummoning => ImpactStrength(SummonSnapStart + 3 * SnapFrameSeconds, .32f),
             BossStage.Retaliation => ImpactStrength(RetaliationSnapStart + 3 * SnapFrameSeconds, .32f),
             _ => 0
         };
@@ -61,7 +72,7 @@ namespace PixelSurvival
         public int ShipRow => Stage switch {
             BossStage.PlatformSpell when VisitTime >= LaughStart => 2,
             BossStage.PlatformSpell when ShowingSpell => 1,
-            BossStage.Summoning when DuringStrip(SummonSnapStart, SnapFrameSeconds) => 3,
+            BossStage.Summoning or BossStage.PatrickSummoning when DuringStrip(SummonSnapStart, SnapFrameSeconds) => 3,
             BossStage.Retaliation when DuringStrip(RetaliationSnapStart, SnapFrameSeconds) => 3,
             BossStage.Retaliation when DuringStrip(PoundStart, PoundFrameSeconds) => 4,
             _ => 0
@@ -70,7 +81,7 @@ namespace PixelSurvival
             0 => (int)(VisitTime * 6) % 6,
             1 => Mathf.Min(5, (int)(CastTime * 4.4f)),
             2 => Mathf.Min(5, (int)((VisitTime - LaughStart) * 6.5f)),
-            3 => Mathf.Min(5, (int)((VisitTime - (Stage == BossStage.Summoning ? SummonSnapStart : RetaliationSnapStart)) / SnapFrameSeconds)),
+            3 => Mathf.Min(5, (int)((VisitTime - (Stage == BossStage.Retaliation ? RetaliationSnapStart : SummonSnapStart)) / SnapFrameSeconds)),
             _ => Mathf.Min(5, (int)((VisitTime - PoundStart) / PoundFrameSeconds))
         };
         float EndTime => Stage switch {
@@ -107,38 +118,151 @@ namespace PixelSurvival
             this.awardPoints = awardPoints;
             Cow = new PlatformPursuit(play, burst, damage);
             Doro = new DoroDash(play, burst, damage);
+            Patrick = new PatrickBoss(play, burst, damage, () =>
+            {
+                PatrickBonus = GameTuning.PatrickDefeatPoints;
+                awardPoints(PatrickBonus);
+            });
         }
 
         public void CheckScore(int score, Player player)
         {
-            if (Stage == BossStage.Waiting && score >= GameTuning.BossSpellScore)
+            if (Stage == BossStage.Waiting)
             {
-                Stage = BossStage.PlatformSpell;
-                VisitTime = 0;
-                SpellCount = random.Next(GameTuning.BossMinSpells, GameTuning.BossMaxSpells + 1);
-                SpellsCompleted = waveIndex = 0;
+                if (score >= GameTuning.BossSpellScore) StartOpening();
+                return;
+            }
+            if (Stage != BossStage.BetweenVisits) return;
+            int threshold = PatrickIsNext ? GameTuning.PatrickScore : NextMiniBossScore;
+            if (score >= threshold) StartNextMiniBoss(player);
+        }
+
+        public void AdvanceToNext(Player player, PlatformManager platforms)
+        {
+            if (Stage == BossStage.Waiting)
+            {
+                StartOpening();
+                return;
+            }
+            if (Stage == BossStage.PlatformSpell) platforms.UnlockSpecials();
+            if (Stage is BossStage.Summoning or BossStage.Pursuit or BossStage.PlayerLaugh or BossStage.Retaliation)
+                BeamsUnlocked = true;
+            Cow.Hide();
+            Doro.Hide();
+            Patrick.Hide();
+            marked.Clear();
+            ShieldFlash = 0;
+            StartNextMiniBoss(player);
+        }
+
+        void StartOpening()
+        {
+            Stage = BossStage.PlatformSpell;
+            VisitTime = 0;
+            SpellCount = random.Next(GameTuning.BossMinSpells, GameTuning.BossMaxSpells + 1);
+            SpellsCompleted = waveIndex = 0;
+            play(SoundCue.BossEnter);
+        }
+
+        void StartNextMiniBoss(Player player)
+        {
+            VisitTime = 0;
+            if (PatrickIsNext)
+            {
+                patrickStarted = true;
+                Stage = BossStage.PatrickSummoning;
+                play(SoundCue.BossEnter);
+                return;
+            }
+            bool doroNext = miniBossesStarted % 2 == 1;
+            miniBossesStarted++;
+            if (doroNext)
+            {
+                Stage = BossStage.DoroPursuit;
+                Doro.Summon(player, random.Next(GameTuning.MinPursuitAttacks, GameTuning.MaxPursuitAttacks + 1));
+            }
+            else
+            {
+                Stage = BossStage.Summoning;
                 play(SoundCue.BossEnter);
             }
-            else if (Stage == BossStage.BetweenVisits && score >= NextMiniBossScore)
+        }
+
+        public float CrateContact(Vector2 from, Vector2 to, float radius, bool preview, out BossCrateTarget target)
+        {
+            target = BossCrateTarget.None;
+            if ((Stage is BossStage.Summoning or BossStage.Pursuit) && Cow.CanBeStunned)
             {
-                bool doroNext = miniBossesStarted % 2 == 1;
-                miniBossesStarted++;
-                VisitTime = 0;
-                if (doroNext)
-                {
-                    Stage = BossStage.DoroPursuit;
-                    Doro.Summon(player, random.Next(GameTuning.MinPursuitAttacks, GameTuning.MaxPursuitAttacks + 1));
-                }
-                else
-                {
-                    Stage = BossStage.Summoning;
-                    play(SoundCue.BossEnter);
-                }
+                target = BossCrateTarget.Cow;
+                Rect body = Cow.Body;
+                Vector2 advance = preview || !cowWasTangible ? Vector2.zero : body.center - previousCowCenter;
+                return Collision.SegmentHit(from + advance, to, body, radius);
             }
+            if (Stage == BossStage.DoroPursuit && Doro.CanBeStunned)
+            {
+                target = BossCrateTarget.Doro;
+                Rect body = Doro.Body;
+                Vector2 advance = preview || !doroWasTangible ? Vector2.zero : body.center - previousDoroCenter;
+                return Collision.SegmentHit(from + advance, to, body, radius);
+            }
+            if (Stage is BossStage.PatrickSummoning or BossStage.PatrickFight)
+            {
+                target = BossCrateTarget.Patrick;
+                return Patrick.CrateContact(from, to, radius, preview);
+            }
+            return float.PositiveInfinity;
+        }
+
+        public void HitWithCrate(BossCrateTarget target)
+        {
+            switch (target)
+            {
+                case BossCrateTarget.Cow: Cow.HitWithCrate(); break;
+                case BossCrateTarget.Doro: Doro.HitWithCrate(); break;
+                case BossCrateTarget.Patrick: Patrick.HitWithCrate(); break;
+            }
+        }
+
+        public float ShieldContact(Vector2 from, Vector2 to, float crateRadius, bool preview = false)
+        {
+            if (!ShowShip) return float.PositiveInfinity;
+            Vector2 center = ShieldCenter;
+            Vector2 offset = from - (preview ? center : previousShieldCenter);
+            Vector2 delta = to - center - offset;
+            float extent = ShieldRadius + crateRadius;
+            float c = offset.sqrMagnitude - extent * extent;
+            if (c <= 0) return 0;
+            float a = delta.sqrMagnitude;
+            float b = Vector2.Dot(offset, delta);
+            float discriminant = b * b - a * c;
+            if (a < .00001f || b >= 0 || discriminant < 0) return float.PositiveInfinity;
+            float entry = (-b - Mathf.Sqrt(discriminant)) / a;
+            return entry <= 1 ? entry : float.PositiveInfinity;
+        }
+
+        public void ReflectCrate(ThrownCrate box, float fraction, float dt)
+        {
+            Vector2 center = ShieldCenter;
+            Vector2 normal = (box.Position - Vector2.Lerp(previousShieldCenter, center, fraction)).normalized;
+            if (normal.sqrMagnitude == 0) normal = -box.Velocity.normalized;
+            if (normal.sqrMagnitude == 0) normal = Vector2.down;
+            Vector2 shieldVelocity = dt > 0 ? (center - previousShieldCenter) / dt : Vector2.zero;
+            float inwardSpeed = Vector2.Dot(box.Velocity - shieldVelocity, normal);
+            if (inwardSpeed < 0)
+                box.Velocity = Vector2.ClampMagnitude(box.Velocity - normal * (inwardSpeed * 1.68f), 1050);
+            box.Position = center + normal * (ShieldRadius + ItemSystem.CrateRadius + .7f);
+            box.TiltDirection *= -.45f;
+            ShieldFlash = .24f;
         }
 
         public void Tick(float dt, Player player, PlatformManager platforms)
         {
+            previousShieldCenter = ShieldCenter;
+            cowWasTangible = Cow.CanBeStunned;
+            if (cowWasTangible) previousCowCenter = Cow.Body.center;
+            doroWasTangible = Doro.CanBeStunned;
+            if (doroWasTangible) previousDoroCenter = Doro.Body.center;
+            ShieldFlash = Mathf.Max(0, ShieldFlash - dt);
             if (PlayerLaughing)
             {
                 float previousLaugh = VisitTime;
@@ -169,6 +293,9 @@ namespace PixelSurvival
                             Cow.Summon(player, platforms.Active, random.Next(GameTuning.MinPursuitAttacks, GameTuning.MaxPursuitAttacks + 1));
                         }
                         break;
+                    case BossStage.PatrickSummoning:
+                        if (Reached(previous, SummonSnapStart + 3 * SnapFrameSeconds)) play(SoundCue.BossSnap);
+                        break;
                     case BossStage.Retaliation:
                         if (Reached(previous, PoundStart + 2 * PoundFrameSeconds)) play(SoundCue.BossPound);
                         if (Reached(previous, PoundStart + 4 * PoundFrameSeconds)) play(SoundCue.BossPound);
@@ -184,6 +311,7 @@ namespace PixelSurvival
                     Stage = Stage switch {
                         BossStage.PlatformSpell => BossStage.BetweenVisits,
                         BossStage.Summoning => BossStage.Pursuit,
+                        BossStage.PatrickSummoning => BossStage.PatrickFight,
                         _ => BossStage.BetweenVisits
                     };
                     marked.Clear();
@@ -195,6 +323,13 @@ namespace PixelSurvival
                 Stage = BossStage.PlayerLaugh;
                 VisitTime = 0;
             }
+            if ((Stage == BossStage.PatrickFight || (Stage == BossStage.PatrickSummoning &&
+                VisitTime >= SummonSnapStart + 3 * SnapFrameSeconds)) && !patrickDefeated)
+            {
+                if (Patrick.Visible) patrickDefeated = Patrick.Tick(dt, player, platforms.Active);
+                else Patrick.TrySummon(player, platforms.Active);
+            }
+            if (Stage == BossStage.PatrickFight && patrickDefeated) Stage = BossStage.BetweenVisits;
             if (Stage == BossStage.DoroPursuit && Doro.Tick(dt, player, platforms.Active))
             {
                 awardPoints(GameTuning.MiniBossDefeatPoints);
@@ -306,6 +441,8 @@ namespace PixelSurvival
         }
         public Rect Body => new Rect(Feet.x - halfWidth, Feet.y - height, 2 * halfWidth, height - 3);
         public bool Visible => Motion != PursuitMotion.Hidden;
+        public bool CanBeStunned => Visible && Motion != PursuitMotion.Defeat;
+        public float StunRemaining { get; private set; }
         public bool FallingIntoVoid => Motion is PursuitMotion.Miss or PursuitMotion.Defeat ||
             (Motion == PursuitMotion.Falling && (Feet.y >= GameTuning.VoidTop || Attacks >= AttackLimit));
 
@@ -319,9 +456,17 @@ namespace PixelSurvival
             this.height = height;
         }
 
+        public void Hide()
+        {
+            support = landing = null;
+            StunRemaining = 0;
+            Begin(PursuitMotion.Hidden, 1);
+        }
+
         public void Summon(Player player, List<Platform> platforms, int attacks)
         {
             Attacks = pursuitHops = 0;
+            StunRemaining = 0;
             landingOffset = 0;
             AttackLimit = attacks;
             float x = Mathf.Clamp(player.X + (player.X < 360 ? 172 : -172), 75, 645);
@@ -336,9 +481,27 @@ namespace PixelSurvival
             play(SoundCue.BossSeal);
         }
 
+        public void HitWithCrate()
+        {
+            if (!CanBeStunned) return;
+            StunRemaining = GameTuning.MiniBossStunSeconds;
+            if (support != null) Begin(PursuitMotion.Ready, .12f);
+            else if (Motion != PursuitMotion.Falling) StartFall(Vector2.zero);
+            else airVelocity.x = 0;
+        }
+
         public bool Tick(float dt, Player player, List<Platform> platforms)
         {
             if (!Visible) return false;
+            if (StunRemaining > 0)
+            {
+                StunRemaining = Mathf.Max(0, StunRemaining - dt);
+                if (Motion is PursuitMotion.Arriving or PursuitMotion.Ready)
+                {
+                    FollowSurface();
+                    return false;
+                }
+            }
             age += dt;
             switch (Motion)
             {
@@ -382,6 +545,7 @@ namespace PixelSurvival
                     if (Feet.y >= 658)
                     {
                         Feet = new Vector2(Feet.x, 658);
+                        StunRemaining = 0;
                         Begin(PursuitMotion.Defeat, .66f);
                         burst(Feet - new Vector2(0, 18), 4);
                         play(SoundCue.CowFall);
@@ -507,23 +671,14 @@ namespace PixelSurvival
 
         bool TryLand(Vector2 from, List<Platform> platforms, float recovery)
         {
-            Platform hit = null;
-            float first = float.PositiveInfinity;
-            foreach (var p in platforms)
-            {
-                if (p.Kind == PlatformKind.Fake) continue;
-                float fraction = Collision.TopContact(from, Feet, FootWidth, p);
-                if (fraction >= first) continue;
-                first = fraction;
-                hit = p;
-            }
+            Platform hit = Collision.FirstTopSurface(from, Feet, FootWidth, platforms, out float first);
             if (hit == null) return false;
             float impactX = Mathf.Lerp(from.x, Feet.x, first);
             float platformX = Mathf.Lerp(hit.PreviousX, hit.X, first);
             groundOffset = Mathf.Clamp(impactX - platformX, -(hit.Width / 2 + FootWidth - 1), hit.Width / 2 + FootWidth - 1);
             Feet = new Vector2(Mathf.Clamp(hit.X + groundOffset, Edge, 720 - Edge), hit.Y);
             hit.Trigger();
-            if (hit.Kind == PlatformKind.Bounce)
+            if (hit.Kind == PlatformKind.Bounce && StunRemaining <= 0)
             {
                 StartFall(new Vector2(airVelocity.x * .4f, -GameTuning.BounceSpeed * .74f));
                 return true;

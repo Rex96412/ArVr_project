@@ -30,6 +30,7 @@ namespace PixelSurvival
         readonly Action<Vector2, int> impact;
         readonly Action<int> addScore;
         public int Score { get; private set; }
+        public int BossProgressScore => Score - Boss.PatrickBonus;
         public int LatestPoints { get; private set; }
         public float ScoreFlash { get; private set; }
         public float Time { get; private set; }
@@ -59,7 +60,7 @@ namespace PixelSurvival
         public void Tick(float dt, RunInput input)
         {
             if (End != EndReason.None) return;
-            Boss.CheckScore(Score, Player);
+            Boss.CheckScore(BossProgressScore, Player);
             if (Boss.FreezesWorld)
             {
                 Boss.Tick(dt, Player, Platforms);
@@ -92,7 +93,7 @@ namespace PixelSurvival
             if (!beamsWereUnlocked && Boss.BeamsUnlocked)
                 Enemies.ScheduleFirst(Time + GameTuning.BossBeamDelay);
             if (Boss.HoldsBackBeams) Enemies.SuppressUntil(Time + GameTuning.MiniBossBeamGrace);
-            Items.Tick(dt, Time, input, Player, Platforms, Enemies, sound, impact, addScore, Penguins);
+            Items.Tick(dt, Time, input, Player, Platforms, Enemies, sound, impact, addScore, Penguins, Boss);
             if (Boss.BeamsUnlocked && !Boss.HoldsBackBeams)
                 Enemies.Tick(dt, Time, difficulty, Player, damage, sound, beamDodged);
             Penguins.Tick(dt, Score, Player, previousPlayerCenter, Damage, sound);
@@ -114,6 +115,15 @@ namespace PixelSurvival
             Score += points;
             LatestPoints = points;
             ScoreFlash = .66f;
+        }
+
+        public void AdvanceTestBoss()
+        {
+            if (End != EndReason.None) return;
+            bool beamsWereUnlocked = Boss.BeamsUnlocked;
+            Boss.AdvanceToNext(Player, Platforms);
+            if (!beamsWereUnlocked && Boss.BeamsUnlocked)
+                Enemies.ScheduleFirst(Time + GameTuning.BossBeamDelay);
         }
 
         public void AddTestScore()
